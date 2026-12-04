@@ -5,7 +5,10 @@
   1. 提供 SecurityCategory Enum 統一管理所有證券類別
   2. classify() — 將單一代號分類
   3. filter_by_type() — 單一入口，支援 include（正向保留）或 exclude（反向剔除）
-  4. filter_active_equities / filter_etf — 向後相容 wrapper
+     （僅對唯一 stock_id 分類後以向量化遮罩過濾，避免逐列跑正則）
+  4. filter_equities_only() — 只保留一般現股（排除 ETF/權證/REIT/ETN/TDR），
+     Core 與 API 層統一使用此入口
+  5. filter_active_equities / filter_etf — 向後相容 wrapper
 
 證券代號編碼規則：
   - ETF：   00 開頭（如 0050, 0050K, 00632R）
@@ -16,6 +19,10 @@
   - 現貨：  以上皆非（一般股票）
 
 使用範例：
+  # 只保留一般現股（推薦，Core / API 統一入口）
+  df_eq = filter_equities_only(df)
+  filter_equities_only(df, inplace=True)
+
   # 反向剔除（移除 ETF + 權證）
   filter_by_type(df, exclude=[SecurityCategory.ETF, SecurityCategory.WARRANT], inplace=True)
 
@@ -152,18 +159,30 @@ def filter_by_type(
     if include is None and exclude is None:
         return df
 
-    # 建立布林遮罩
+    # 建立布林遮罩：僅對唯一 stock_id 呼叫 classify()，再以 isin 向量化展開
+    s = df[id_col].astype(str)
     if include is not None:
         wanted = set(include)
-        mask = df[id_col].astype(str).apply(lambda x: classify(x) in wanted)
+        matched_ids = {sid for sid in s.unique() if classify(sid) in wanted}
     else:
         unwanted = set(exclude)
-        mask = ~df[id_col].astype(str).apply(lambda x: classify(x) in unwanted)
+        matched_ids = {sid for sid in s.unique() if classify(sid) not in unwanted}
+    mask = s.isin(matched_ids)
 
-    removed_count = (~mask).sum()
+    removed_count = int((~mask).sum())
 
     if inplace:
-        df.drop(df[~mask].index, inplace=True)
+        if removed_count > 0:
+            keep = mask.to_numpy()
+            if df.index.is_unique:
+                df.drop(index=df.index[~keep], inplace=True)
+            else:
+                # 重複 index 時以標籤 drop 會誤刪保留列，改用位置式：
+                # 暫換 RangeIndex → 依位置 drop → 還原保留列的原 index
+                orig_index = df.index
+                df.index = pd.RangeIndex(len(df))
+                df.drop(index=df.index[~keep], inplace=True)
+                df.index = orig_index[keep]
         result = df
     else:
         result = df[mask].copy()
@@ -180,6 +199,37 @@ def filter_by_type(
 
 
 # ==========================================
+# filter_equities_only() — 只保留一般現股
+# ==========================================
+
+
+def filter_equities_only(
+    df: pd.DataFrame,
+    id_col: str = "stock_id",
+    inplace: bool = False,
+) -> Optional[pd.DataFrame]:
+    """
+    只保留一般現股（EQUITY），排除 ETF / 權證 / REIT / ETN / TDR。
+
+    Core 與 API 層統一過濾入口，內部委託 filter_by_type()。
+
+    Args:
+        df: 輸入 DataFrame，必須包含 id_col 欄位
+        id_col: 標的代號欄位名稱（預設 'stock_id'）
+        inplace: 是否直接修改原 df（預設 False）
+
+    Returns:
+        過濾後的 DataFrame
+    """
+    return filter_by_type(
+        df,
+        include=[SecurityCategory.EQUITY],
+        id_col=id_col,
+        inplace=inplace,
+    )
+
+
+# ==========================================
 # 向後相容 wrapper（不破壞現有呼叫端）
 # ==========================================
 
@@ -190,7 +240,10 @@ def filter_active_equities(
     inplace: bool = False,
 ) -> Optional[pd.DataFrame]:
     """
-    過濾權證，僅保留上市櫃現貨標的。
+    僅排除權證（WARRANT），其餘類別（ETF/REIT/ETN/TDR 等）皆保留。
+
+    注意：本函式並不會排除 ETF / REIT / ETN / TDR。若只要一般現股，
+    請改用 filter_equities_only()。
 
     向後相容 wrapper，內部委託 filter_by_type()。
 

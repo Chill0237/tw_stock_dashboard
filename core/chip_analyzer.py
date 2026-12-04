@@ -21,7 +21,7 @@ import logging
 from typing import Optional
 
 from quant_system_v2.config.settings import DEFAULT_TOP_N
-from quant_system_v2.utils.filters import filter_active_equities
+from quant_system_v2.utils.filters import filter_equities_only
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +143,7 @@ def institutional_buysell_summary(
         return pd.DataFrame()
 
     # 過濾權證（在排序前移除）
-    merged = filter_active_equities(merged, id_col="stock_id")
+    merged = filter_equities_only(merged, id_col="stock_id")
 
     # 統一 stock_name（chip 優先）
     name_col = (
@@ -249,7 +249,7 @@ def institutional_streak(
     ).reset_index(drop=True)
 
     # 過濾權證（在 groupby 計算前移除）
-    df_history = filter_active_equities(df_history, id_col="stock_id")
+    df_history = filter_equities_only(df_history, id_col="stock_id")
     if df_history.empty:
         return pd.DataFrame()
 
@@ -403,7 +403,7 @@ def institutional_buysell_period_rank(
         return pd.DataFrame()
 
     # 過濾權證（防禦性，與其他函數一致）
-    df_win = filter_active_equities(df_win, id_col="stock_id")
+    df_win = filter_equities_only(df_win, id_col="stock_id")
     if df_win.empty:
         logger.warning("[period_rank] 過濾權證後無資料")
         return pd.DataFrame()

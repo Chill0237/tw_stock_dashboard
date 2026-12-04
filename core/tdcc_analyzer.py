@@ -28,7 +28,7 @@ from typing import Optional
 
 from quant_system_v2.config.settings import DEFAULT_TOP_N_TDCC
 from quant_system_v2.database.transform import normalize_tdcc_dataframe
-from quant_system_v2.utils.filters import filter_active_equities, filter_etf
+from quant_system_v2.utils.filters import filter_equities_only
 
 logger = logging.getLogger(__name__)
 
@@ -92,9 +92,8 @@ def large_shareholder_rank(
         logger.warning(f"[large_shareholder] 缺少必要欄位: {missing}")
         return pd.DataFrame()
 
-    # 過濾權證與 ETF
-    df = filter_active_equities(df, id_col=_STOCK_ID_COL)
-    df = filter_etf(df, id_col=_STOCK_ID_COL)
+    # 只保留一般現股（排除 ETF / 權證 / REIT / ETN / TDR）
+    df = filter_equities_only(df, id_col=_STOCK_ID_COL)
 
     # 排除無效日期並找出唯一日期排序，確認是否有兩期以上
     df = df[df[_DATE_COL].notna()].copy()

@@ -65,10 +65,7 @@ import pandas as pd
 from quant_system_v2.config.settings import DATA_DIR
 from quant_system_v2.database.storage import load_dataframe, _get_table_dir
 from quant_system_v2.database.transform import normalize_tdcc_dataframe
-from quant_system_v2.utils.filters import (
-    SecurityCategory,
-    filter_by_type,
-)
+from quant_system_v2.utils.filters import filter_equities_only
 from quant_system_v2.utils.industry import INDUSTRY_MAP
 
 logger = logging.getLogger(__name__)
@@ -84,14 +81,6 @@ TDCC_MAX_RECORDS = 9         # 集保保留期數（供前端逐週比較 8 次�
 
 MA_WINDOWS = [5, 10, 20, 60, 120, 240]
 MA_COLUMNS = {w: f"ma{w}" for w in MA_WINDOWS}
-
-# 非現貨商品（與 export_json.py 一致）
-_EXCLUDED_NON_EQUITY = [
-    SecurityCategory.ETF,
-    SecurityCategory.WARRANT,
-    SecurityCategory.REIT,
-    SecurityCategory.ETN,
-]
 
 # 持股分級層級（用於前端金字塔圖，由低持股到高持股，共 15 級）
 # code 16 官方留空、code 17 為總和，均不輸出
@@ -523,13 +512,9 @@ def generate_all() -> int:
         _load_tdcc_history_all(tdcc_dir, TDCC_MAX_RECORDS)
     )
 
-    # 5. 過濾非現貨商品（ETF/權證/REITs/ETN）
+    # 5. 過濾非現貨商品（ETF/權證/REITs/ETN/TDR）
     logger.info(f"[過濾] 排除非現貨商品...")
-    df_price_all = filter_by_type(
-        df_price_all,
-        exclude=_EXCLUDED_NON_EQUITY,
-        id_col="stock_id",
-    )
+    df_price_all = filter_equities_only(df_price_all, id_col="stock_id")
 
     # 6. 取得所有股票 ID
     stock_ids = set(df_price_all["stock_id"].unique())
@@ -997,12 +982,7 @@ def update_daily(target_date: str) -> int:
     # (已由 run.py 的 crawler 階段過濾，但為安全再過濾一次)
     for _df in [df_price_today, df_margin_today, df_chip_today]:
         if _df is not None and not _df.empty and "stock_id" in _df.columns:
-            filter_by_type(
-                _df,
-                exclude=_EXCLUDED_NON_EQUITY,
-                id_col="stock_id",
-                inplace=True,
-            )
+            filter_equities_only(_df, id_col="stock_id", inplace=True)
 
     # 3. 取得當日有價量的股票 ID（已過濾，僅含現貨）
     stock_ids_today = set(df_price_today["stock_id"].unique())

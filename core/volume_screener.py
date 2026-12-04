@@ -20,7 +20,7 @@ import logging
 from typing import Optional
 
 from quant_system_v2.config.settings import DEFAULT_TOP_N
-from quant_system_v2.utils.filters import filter_active_equities
+from quant_system_v2.utils.filters import filter_equities_only
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +85,7 @@ def daily_volume_surge(
     )
 
     # 過濾權證（在 groupby 計算前移除）
-    df = filter_active_equities(df, id_col="stock_id")
+    df = filter_equities_only(df, id_col="stock_id")
     if df.empty:
         return pd.DataFrame()
 
@@ -197,7 +197,7 @@ def weekly_volume_ratio(
     )
 
     # 過濾權證（在 groupby 計算前移除）
-    df = filter_active_equities(df, id_col="stock_id")
+    df = filter_equities_only(df, id_col="stock_id")
     if df.empty:
         return pd.DataFrame()
 

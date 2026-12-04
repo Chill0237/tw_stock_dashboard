@@ -19,7 +19,7 @@ import logging
 from typing import Optional
 
 from quant_system_v2.config.settings import DEFAULT_TOP_N
-from quant_system_v2.utils.filters import filter_active_equities
+from quant_system_v2.utils.filters import filter_equities_only
 
 logger = logging.getLogger(__name__)
 
@@ -141,7 +141,7 @@ def margin_amount_rank(
         return pd.DataFrame()
 
     # 過濾權證（在排序前移除）
-    merged = filter_active_equities(merged, id_col="stock_id")
+    merged = filter_equities_only(merged, id_col="stock_id")
 
     # 確保數值型別
     for col in [balance_col, prev_col, _CLOSE_COL]:

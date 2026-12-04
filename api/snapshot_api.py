@@ -30,6 +30,7 @@ from typing import Optional
 import pandas as pd
 
 from quant_system_v2.database.storage import load_dataframe
+from quant_system_v2.utils.filters import filter_equities_only
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,12 @@ def export_daily_snapshot(date_str: str) -> str:
         return ""
 
     logger.info(f"[snapshot] 讀取 {d} daily_price: {len(df)} 列")
+
+    # 僅保留一般現股（與 stock_api 個股 JSON 範圍一致，避免點擊個股 404）
+    df = filter_equities_only(df, id_col="stock_id")
+    if df is None or df.empty:
+        logger.warning(f"[snapshot] {d} 過濾非現貨後無資料，跳過產出")
+        return ""
 
     # ── 2. 建立 snapshot dict ──
     stocks: dict[str, dict] = {}
