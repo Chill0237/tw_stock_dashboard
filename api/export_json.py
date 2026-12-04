@@ -251,7 +251,10 @@ def _write_static_api_files(output_dir: str, current_date: str = "") -> None:
         dst = os.path.join(output_dir, "latest.json")
         tmp_latest = os.path.join(output_dir, f".latest.json.{os.getpid()}.tmp")
         try:
-            shutil.copy2(newest_src, tmp_latest)
+            with open(newest_src, "rb") as src_f, open(tmp_latest, "wb") as dst_f:
+                shutil.copyfileobj(src_f, dst_f)
+                dst_f.flush()
+                os.fsync(dst_f.fileno())
             os.replace(tmp_latest, dst)
             logger.info(
                 f"  ✅ latest.json 已更新 → {newest_date} ({os.path.getsize(dst):,} bytes)"

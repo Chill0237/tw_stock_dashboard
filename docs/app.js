@@ -119,6 +119,9 @@ window.getStockIndex = function getStockIndex() {
 
 document.addEventListener("DOMContentLoaded", async () => {
     const statusBar = document.getElementById("data-status");
+    const dateSelectLabel = document.getElementById("date-select-label");
+    const dateSelectDropdown = document.getElementById("date-select-dropdown");
+    const dateSelectBtn = document.getElementById("date-select-btn");
 
     // 確保 WatchlistStore 已完成 Gist 載入（或 fallback）
     await WatchlistStore.init();
@@ -332,9 +335,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     // ──────────────────────────────────────────
     // 3. 日期下拉選單（自訂 UI）
     // ──────────────────────────────────────────
-    const dateSelectLabel = document.getElementById("date-select-label");
-    const dateSelectDropdown = document.getElementById("date-select-dropdown");
-    const dateSelectBtn = document.getElementById("date-select-btn");
 
     function initDateSelector() {
         if (!dateSelectBtn || !dateSelectDropdown || !dateSelectLabel) return;
