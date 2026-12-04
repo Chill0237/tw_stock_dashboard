@@ -63,7 +63,17 @@ def save_dataframe(df: pd.DataFrame, table_name: str, date_str: str) -> str:
     os.makedirs(table_dir, exist_ok=True)
 
     file_path = os.path.join(table_dir, f"{d}.parquet")
-    df.to_parquet(file_path, engine="pyarrow", index=False)
+    tmp_path = os.path.join(table_dir, f".{d}.{os.getpid()}.parquet.tmp")
+    try:
+        df.to_parquet(tmp_path, engine="pyarrow", index=False)
+        os.replace(tmp_path, file_path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
 
     logger.info(f"[storage] ✅ 已儲存: {file_path} ({len(df)} 列)")
     return file_path

@@ -34,8 +34,7 @@ from quant_system_v2.crawler.market_crawler import (
     fetch_tpex_daily_quotes,
 )
 from quant_system_v2.database.transform import standardize_dataframe
-from quant_system_v2.database.storage import save_dataframe, load_dataframe
-from quant_system_v2.utils.status_tracker import save_status
+from quant_system_v2.database.storage import save_dataframe
 
 logger = logging.getLogger("quant_system_v2.backfill_daily_price")
 
@@ -49,7 +48,6 @@ MIN_SLEEP = 2.0                 # 最小間隔秒數
 MAX_SLEEP = 3.5                 # 最大間隔秒數（隨機抖動）
 
 TABLE_NAME = "daily_price"
-DATES_JSON_KEY = "backfill_price_date"  # status.json 記錄最新回補日期用
 
 
 def parse_args() -> argparse.Namespace:
@@ -65,7 +63,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="強制重新爬取所有缺失日期（跳過已存在的不會重爬）",
+        help="強制重新爬取範圍內所有日期（包含已存在的 Parquet）",
     )
     parser.add_argument(
         "--dry-run",
@@ -115,6 +113,7 @@ def _get_missing_dates(
     existing_dates: set[str],
     target_days: int,
     latest_date: Optional[str] = None,
+    force: bool = False,
 ) -> list[str]:
     """
     找出需要回補的日期列表（由近到遠排序，方便中斷續傳）。
@@ -123,9 +122,10 @@ def _get_missing_dates(
         existing_dates: 已存在的日期集合
         target_days: 目標保留天數
         latest_date: 最新的交易日（預設為昨日）
+        force: 若為 True，包含已存在日期在內全數回傳以強制重爬
 
     Returns:
-        缺失日期列表（由近到遠）
+        待回補日期列表（由近到遠）
     """
     if latest_date is None:
         latest_date = (datetime.now() - timedelta(days=1)).strftime("%Y%m%d")
@@ -134,8 +134,11 @@ def _get_missing_dates(
     candidate_days = int(target_days * 1.5)
     calendar_dates = _generate_calendar_dates(latest_date, candidate_days)
 
-    # 找出缺失的日期
-    missing = [d for d in calendar_dates if d not in existing_dates]
+    # 找出需要處理的日期（force 時忽略 existing_dates）
+    if force:
+        missing = list(calendar_dates)
+    else:
+        missing = [d for d in calendar_dates if d not in existing_dates]
 
     # 由近到遠排序（最新的先補，確保最新資料優先）
     missing.reverse()
@@ -194,51 +197,57 @@ def main() -> None:
     logger.info(f"已存在 {len(existing)} 個交易日的 daily_price Parquet")
     logger.info("")
 
-    # 2. 找出缺失日期
+    # 2. 找出待回補日期
     latest_date = (datetime.now() - timedelta(days=1)).strftime("%Y%m%d")
-    missing = _get_missing_dates(existing, args.days, latest_date)
+    missing = _get_missing_dates(existing, args.days, latest_date, force=args.force)
 
     if not missing:
         logger.info("🎉 所有資料皆已存在，無需回補！")
         return
 
-    logger.info(f"缺失日期數: {len(missing)}")
+    logger.info(f"待回補日期數: {len(missing)} (force={args.force}, 單次上限 {MAX_REQUESTS_PER_RUN} 次請求)")
     if args.dry_run:
-        logger.info("[乾執行] 將回補以下日期:")
-        for d in missing:
+        max_dates_per_run = MAX_REQUESTS_PER_RUN // 2
+        logger.info(f"[乾執行] 每次執行最多處理 {max_dates_per_run} 個日期，將回補以下日期:")
+        for d in missing[:max_dates_per_run]:
             logger.info(f"  {d}")
         return
 
-    # 3. 逐筆回補（由近到遠）
+    # 3. 逐筆回補（由近到遠，受 MAX_REQUESTS_PER_RUN 節流）
     success_count = 0
     skip_count = 0
+    request_count = 0
     total = len(missing)
 
     for idx, d in enumerate(missing, 1):
-        # 再次確認是否已存在（避免 race condition / 前次執行已補）
-        existing_now = _get_existing_dates(TABLE_NAME)
-        if d in existing_now:
-            skip_count += 1
-            continue
+        # 再次確認是否已存在（非 force 模式避免 race condition / 前次執行已補）
+        if not args.force:
+            existing_now = _get_existing_dates(TABLE_NAME)
+            if d in existing_now:
+                skip_count += 1
+                continue
+
+        # 每次 _crawl_single_day 呼叫 TWSE + TPEx 共 2 次請求
+        if request_count + 2 > MAX_REQUESTS_PER_RUN:
+            logger.info(
+                f"已達單次執行請求上限 ({MAX_REQUESTS_PER_RUN} 次)，"
+                "保留進度並安全結束（下次執行可接續）"
+            )
+            break
 
         logger.info(f"[{idx}/{total}] 回補 {d}...")
         ok = _crawl_single_day(d)
+        request_count += 2
         if ok:
             success_count += 1
         else:
             skip_count += 1
 
         # 隨機間隔（避免觸發 API 速率限制）
-        if idx < total:
+        if idx < total and request_count + 2 <= MAX_REQUESTS_PER_RUN:
             sleep_time = random.uniform(MIN_SLEEP, MAX_SLEEP)
             logger.info(f"  等待 {sleep_time:.1f}s...")
             time.sleep(sleep_time)
-
-    # 4. 寫入 status.json 記錄最新回補進度
-    if success_count > 0:
-        today = datetime.now().strftime("%Y%m%d")
-        save_status(today, {DATES_JSON_KEY: latest_date})
-        logger.info(f"  ✅ status.json 已更新回補進度")
 
     logger.info("")
     logger.info(f"{'='*50}")

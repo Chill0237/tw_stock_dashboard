@@ -141,29 +141,23 @@ def standardize_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     df = apply_column_mapping(df)
     logger.debug(f"[standardize] 欄位對映後: {list(df.columns)}")
 
-    # Step 1.5: 合併 price_change_sign (+/-) 到 price_change
+    # Step 1.5: 合併 price_change_sign (+/-) 到 price_change（向量化實作）
     # TWSE MI_INDEX: price_change 為絕對值，正負號存在獨立的 price_change_sign 欄位
     # TPEx: price_change 已直接攜帶正負號（+3.50 / -2.00），無 price_change_sign
     if "price_change_sign" in df.columns and "price_change" in df.columns:
-        def _merge_sign(row):
-            d_val = row["price_change"]
-            sign = row["price_change_sign"]
-            if pd.isna(d_val) or pd.isna(sign):
-                return d_val
-            try:
-                d_float = float(d_val)
-                sign_str = str(sign).strip()
-                # TPEx 格式：price_change 本身已含 +/- 符號，不需再處理
-                if sign_str == "-" and not str(d_val).startswith("-"):
-                    return -abs(d_float)
-                elif sign_str == "+" and not str(d_val).startswith("+"):
-                    return abs(d_float)
-                # 空字串或異常值：保持原值
-                return d_val
-            except (ValueError, TypeError):
-                return d_val
+        raw_change = df["price_change"]
+        num_change = _to_numeric_series(raw_change)
+        sign_str = df["price_change_sign"].fillna("").astype(str).str.strip()
+        raw_str = raw_change.fillna("").astype(str).str.strip()
+        valid = num_change.notna() & df["price_change_sign"].notna()
 
-        df["price_change"] = df.apply(_merge_sign, axis=1)
+        neg_mask = valid & (sign_str == "-") & (~raw_str.str.startswith("-"))
+        pos_mask = valid & (sign_str == "+") & (~raw_str.str.startswith("+"))
+
+        merged = raw_change.astype(object).copy()
+        merged = merged.where(~neg_mask, -num_change.abs())
+        merged = merged.where(~pos_mask, num_change.abs())
+        df["price_change"] = merged
         df = df.drop(columns=["price_change_sign"])
 
     # Step 2: 數值欄位清洗（去逗號、型別轉換）

@@ -331,14 +331,24 @@ def _load_stock_json(stock_id: str) -> Optional[dict]:
 
 
 def _save_stock_json(stock_id: str, data: dict) -> bool:
-    """寫入個股 JSON"""
+    """原子寫入個股 JSON"""
     path = _get_stock_path(stock_id)
+    parent_dir = os.path.dirname(path)
+    tmp_path = os.path.join(parent_dir, f".{os.path.basename(path)}.{os.getpid()}.tmp")
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
+        os.makedirs(parent_dir, exist_ok=True)
+        with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
         return True
     except Exception as e:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
         logger.error(f"  寫入 {stock_id}.json 失敗: {e}")
         return False
 
@@ -368,14 +378,24 @@ def _load_index() -> dict[str, str]:
 
 
 def _save_index(index_data: list[dict]) -> None:
-    """寫入 index.json（所有活躍股票清單）"""
+    """原子寫入 index.json（所有活躍股票清單）"""
     path = _get_index_path()
+    parent_dir = os.path.dirname(path)
+    tmp_path = os.path.join(parent_dir, f".index.json.{os.getpid()}.tmp")
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
+        os.makedirs(parent_dir, exist_ok=True)
+        with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(index_data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
         logger.info(f"  ✅ index.json 已更新 ({len(index_data)} 檔股票)")
     except Exception as e:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
         logger.error(f"  ❌ index.json 寫入失敗: {e}")
 
 

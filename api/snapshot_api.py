@@ -151,10 +151,14 @@ def export_daily_snapshot(date_str: str) -> str:
     output_dir = os.path.join(_resolve_project_root(), "docs", "api")
     os.makedirs(output_dir, exist_ok=True)
     output_path = os.path.join(output_dir, "snapshot.json")
+    tmp_path = os.path.join(output_dir, f".snapshot.json.{os.getpid()}.tmp")
 
     try:
-        with open(output_path, "w", encoding="utf-8") as f:
+        with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(snapshot, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, output_path)
         file_size = os.path.getsize(output_path)
         logger.info(
             f"[snapshot] ✅ 已寫入: {output_path} "
@@ -162,6 +166,11 @@ def export_daily_snapshot(date_str: str) -> str:
         )
         return output_path
     except Exception as e:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
         logger.error(f"[snapshot] ❌ 寫入失敗: {e}")
         return ""
 

@@ -221,11 +221,23 @@ def _write_static_api_files(output_dir: str, current_date: str = "") -> None:
             except Exception as e:
                 logger.warning(f"  ⚠️  刪除失敗 {fpath}: {e}")
 
-        # 只保留的日期寫入 dates.json
+        # 只保留的日期寫入 dates.json（原子替換）
         dates = [date_part for date_part, _ in to_keep]
         dates_path = os.path.join(output_dir, "dates.json")
-        with open(dates_path, "w", encoding="utf-8") as f:
-            json.dump(dates, f, ensure_ascii=False)
+        tmp_dates_path = os.path.join(output_dir, f".dates.json.{os.getpid()}.tmp")
+        try:
+            with open(tmp_dates_path, "w", encoding="utf-8") as f:
+                json.dump(dates, f, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_dates_path, dates_path)
+        except Exception:
+            if os.path.exists(tmp_dates_path):
+                try:
+                    os.remove(tmp_dates_path)
+                except OSError:
+                    pass
+            raise
         logger.info(
             f"  ✅ dates.json 已更新 ({len(dates)} 個日期, "
             f"已清理 {len(to_delete)} 個過期檔案)"
@@ -233,16 +245,23 @@ def _write_static_api_files(output_dir: str, current_date: str = "") -> None:
     except Exception as e:
         logger.error(f"  ❌ dates.json 處理失敗: {e}")
 
-    # --- 2. latest.json（永遠指向排序後最新的 dashboard） ---
+    # --- 2. latest.json（永遠指向排序後最新的 dashboard，原子替換） ---
     if to_keep:
         newest_date, newest_src = to_keep[0]
         dst = os.path.join(output_dir, "latest.json")
+        tmp_latest = os.path.join(output_dir, f".latest.json.{os.getpid()}.tmp")
         try:
-            shutil.copy2(newest_src, dst)
+            shutil.copy2(newest_src, tmp_latest)
+            os.replace(tmp_latest, dst)
             logger.info(
                 f"  ✅ latest.json 已更新 → {newest_date} ({os.path.getsize(dst):,} bytes)"
             )
         except Exception as e:
+            if os.path.exists(tmp_latest):
+                try:
+                    os.remove(tmp_latest)
+                except OSError:
+                    pass
             logger.error(f"  ❌ latest.json 寫入失敗: {e}")
     else:
         logger.warning("  ⚠️  無可用的 dashboard_*.json，跳過更新 latest.json")
@@ -556,10 +575,23 @@ def export_dashboard_json(
     # ──────────────────────────────────────────
 
     try:
-        os.makedirs(os.path.dirname(output_path), exist_ok=True)
+        out_dir = os.path.dirname(output_path)
+        os.makedirs(out_dir, exist_ok=True)
         dashboard_data = _sanitize_json(dashboard_data)
-        with open(output_path, "w", encoding="utf-8") as f:
-            json.dump(dashboard_data, f, ensure_ascii=False, indent=2)
+        tmp_path = os.path.join(out_dir, f".{os.path.basename(output_path)}.{os.getpid()}.tmp")
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(dashboard_data, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, output_path)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise
         logger.info(
             f"[export] ✅ JSON 已寫入: {output_path} "
             f"({os.path.getsize(output_path):,} bytes, "

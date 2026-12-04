@@ -69,11 +69,24 @@ def _read_status_file(path: Optional[str] = None) -> dict:
 
 
 def _write_status_file(data: dict, path: Optional[str] = None) -> None:
-    """將完整 status dict 寫回檔案"""
+    """將完整 status dict 原子寫回檔案"""
     target_path = path if path is not None else _get_status_path()
-    os.makedirs(os.path.dirname(target_path), exist_ok=True)
-    with open(target_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    parent_dir = os.path.dirname(target_path)
+    os.makedirs(parent_dir, exist_ok=True)
+    tmp_path = os.path.join(parent_dir, f".{os.path.basename(target_path)}.{os.getpid()}.tmp")
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, target_path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
 
 
 def load_status(date_str: str) -> dict:
