@@ -342,6 +342,30 @@ def _save_stock_json(stock_id: str, data: dict) -> bool:
         return False
 
 
+def _load_index() -> dict[str, str]:
+    """讀取既有的 index.json，回傳 {stock_id: stock_name} 對照表"""
+    path = _get_index_path()
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, list):
+            return {}
+        result: dict[str, str] = {}
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            sid = str(item.get("stock_id") or "").strip()
+            name = str(item.get("stock_name") or "").strip()
+            if sid and name:
+                result[sid] = name
+        return result
+    except Exception as e:
+        logger.warning(f"  讀取 index.json 失敗: {e}")
+        return {}
+
+
 def _save_index(index_data: list[dict]) -> None:
     """寫入 index.json（所有活躍股票清單）"""
     path = _get_index_path()
@@ -361,36 +385,45 @@ def _save_index(index_data: list[dict]) -> None:
 
 def _build_index_from_parquet(stock_ids: set[str]) -> list[dict]:
     """
-    從最新的 daily_price Parquet 建立股票清單。
+    從最新的 daily_price Parquet 建立股票清單（由新到舊掃描最多 10 檔補齊股名，
+    避免最新一日單邊市場爬取失敗時遺失股名）。
     回傳 list[{"stock_id": ..., "stock_name": ...}]
     """
-    # 取得最新的 daily_price 檔案
     table_dir = _get_table_dir("daily_price")
     if not os.path.isdir(table_dir):
-        return []
+        return [{"stock_id": sid, "stock_name": ""} for sid in sorted(stock_ids)]
 
     parquet_files = sorted(
         [f for f in os.listdir(table_dir) if f.endswith(".parquet")]
     )
     if not parquet_files:
-        return []
+        return [{"stock_id": sid, "stock_name": ""} for sid in sorted(stock_ids)]
 
-    # 從最新檔案讀取名稱對照
-    latest_file = os.path.join(table_dir, parquet_files[-1])
-    try:
-        df = pd.read_parquet(latest_file, engine="pyarrow")
-        df = df[df["stock_id"].isin(stock_ids)]
-        if "stock_name" in df.columns:
-            names = dict(zip(df["stock_id"], df["stock_name"]))
-            result = [
-                {"stock_id": sid, "stock_name": names.get(sid, "")}
-                for sid in sorted(stock_ids)
-            ]
-            return result
-    except Exception as e:
-        logger.warning(f"  從 {latest_file} 建立 index 失敗: {e}")
+    names: dict[str, str] = {}
+    for fname in reversed(parquet_files[-10:]):
+        fpath = os.path.join(table_dir, fname)
+        try:
+            df = pd.read_parquet(fpath, engine="pyarrow")
+            if df.empty or "stock_id" not in df.columns or "stock_name" not in df.columns:
+                continue
+            df = df[df["stock_id"].isin(stock_ids)]
+            for sid, sname in zip(df["stock_id"], df["stock_name"]):
+                sid_str = str(sid).strip()
+                if not sid_str or names.get(sid_str):
+                    continue
+                if pd.notna(sname):
+                    name_str = str(sname).strip()
+                    if name_str:
+                        names[sid_str] = name_str
+            if len(names) >= len(stock_ids):
+                break
+        except Exception as e:
+            logger.warning(f"  從 {fpath} 建立 index 失敗: {e}")
 
-    return [{"stock_id": sid, "stock_name": ""} for sid in sorted(stock_ids)]
+    return [
+        {"stock_id": sid, "stock_name": names.get(sid, "")}
+        for sid in sorted(stock_ids)
+    ]
 
 
 def _load_price_history_all(table_dir: str, max_files: int) -> pd.DataFrame:
@@ -987,8 +1020,16 @@ def update_daily(target_date: str) -> int:
         if _df is not None and not _df.empty and "stock_id" in _df.columns:
             filter_equities_only(_df, id_col="stock_id", inplace=True)
 
-    # 3. 取得當日有價量的股票 ID（已過濾，僅含現貨）
+    # 3. 取得當日有價量的股票 ID（已過濾，僅含現貨）與名稱對照（保留既有股名）
     stock_ids_today = set(df_price_today["stock_id"].unique())
+    stock_names = _load_index()
+    if not df_price_today.empty and "stock_name" in df_price_today.columns:
+        for sid, sname in zip(df_price_today["stock_id"], df_price_today["stock_name"]):
+            sid_str = str(sid).strip()
+            if sid_str and pd.notna(sname):
+                name_str = str(sname).strip()
+                if name_str:
+                    stock_names[sid_str] = name_str
 
     # 4. 逐檔更新
     tdcc_dir = os.path.join(
@@ -1005,7 +1046,7 @@ def update_daily(target_date: str) -> int:
             logger.info(f"  ⚠️  {stock_id} 尚無 JSON，建立基礎資料...")
             existing = {
                 "stock_id": stock_id,
-                "stock_name": "",
+                "stock_name": stock_names.get(stock_id, ""),
                 "industry": INDUSTRY_MAP.get(stock_id, ""),
                 "updated_at": now_str,
                 "price": [],
@@ -1013,10 +1054,12 @@ def update_daily(target_date: str) -> int:
                 "institutional": [],
                 "tdcc": [],
             }
-            # 嘗試從當日資料補名稱
-            name_rows = df_price_today[df_price_today["stock_id"] == stock_id]
-            if not name_rows.empty and "stock_name" in name_rows.columns:
-                existing["stock_name"] = str(name_rows.iloc[0].get("stock_name", ""))
+        else:
+            existing_name = str(existing.get("stock_name") or "").strip()
+            if not existing_name and stock_names.get(stock_id):
+                existing["stock_name"] = stock_names[stock_id]
+            elif existing_name and not stock_names.get(stock_id):
+                stock_names[stock_id] = existing_name
 
         # 更新價格
         existing["price"] = _update_price_incremental(
@@ -1060,14 +1103,7 @@ def update_daily(target_date: str) -> int:
         if ok:
             update_count += 1
 
-    # 5. 更新 index.json
-    stock_names = {}
-    if not df_price_today.empty and "stock_name" in df_price_today.columns:
-        stock_names = dict(
-            zip(df_price_today["stock_id"], df_price_today["stock_name"])
-        )
-
-    # 從既有 JSON 確認股票清單
+    # 5. 更新 index.json（保留既有 index.json 或個股 JSON 裡的 stock_name）
     stock_dir = _get_stock_dir()
     existing_ids = set()
     if os.path.isdir(stock_dir):
@@ -1076,10 +1112,14 @@ def update_daily(target_date: str) -> int:
                 sid = fname.replace(".json", "")
                 existing_ids.add(sid)
 
-    index_data = [
-        {"stock_id": sid, "stock_name": stock_names.get(sid, "")}
-        for sid in sorted(existing_ids)
-    ]
+    index_data = []
+    for sid in sorted(existing_ids):
+        name = stock_names.get(sid, "")
+        if not name:
+            stock_json = _load_stock_json(sid)
+            if stock_json:
+                name = str(stock_json.get("stock_name") or "").strip()
+        index_data.append({"stock_id": sid, "stock_name": name})
     _save_index(index_data)
 
     logger.info(f"  ✅ 增量更新完成: {update_count} 檔股票")
