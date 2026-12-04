@@ -221,7 +221,7 @@ def _chip_to_records(df: pd.DataFrame) -> list[dict]:
     return records
 
 
-def _tdcc_to_records(df: pd.DataFrame) -> list[dict]:
+def _tdcc_to_records(df: pd.DataFrame, already_normalized: bool = False) -> list[dict]:
     """
     將集保 DataFrame 轉為 JSON records（由舊到新）。
 
@@ -232,7 +232,8 @@ def _tdcc_to_records(df: pd.DataFrame) -> list[dict]:
     if df is None or df.empty:
         return []
 
-    df = normalize_tdcc_dataframe(df)
+    if not already_normalized:
+        df = normalize_tdcc_dataframe(df)
     if df.empty or "date" not in df.columns:
         return []
 
@@ -557,6 +558,12 @@ def generate_all() -> int:
     index_data = _build_index_from_parquet(stock_ids)
     stock_name_map = {item["stock_id"]: item["stock_name"] for item in index_data}
 
+    # 6.5 依 stock_id 預先分組，避免迴圈內 O(N^2) 全表過濾
+    price_groups = _group_by_stock_id(df_price_all)
+    margin_groups = _group_by_stock_id(df_margin_all)
+    chip_groups = _group_by_stock_id(df_chip_all)
+    tdcc_groups = _group_by_stock_id(df_tdcc_all)
+
     # 7. 逐檔股票產生 JSON
     success_count = 0
     total = len(stock_ids)
@@ -568,8 +575,8 @@ def generate_all() -> int:
             logger.info(f"  進度: {i + 1}/{total} ({success_count} 成功)")
 
         # 7a. 價格 + MA
-        df_stock_price = df_price_all[df_price_all["stock_id"] == stock_id].copy()
-        if df_stock_price.empty:
+        df_stock_price = price_groups.get(stock_id)
+        if df_stock_price is None or df_stock_price.empty:
             continue
 
         df_price_with_ma = _compute_price_with_mas(df_stock_price)
@@ -577,27 +584,24 @@ def generate_all() -> int:
 
         # 7b. 融資券
         margin_records = []
-        if not df_margin_all.empty:
-            df_stock_margin = df_margin_all[df_margin_all["stock_id"] == stock_id].copy()
-            if not df_stock_margin.empty:
-                df_stock_margin = df_stock_margin.sort_values("date")
-                margin_records = _margin_to_records(df_stock_margin)
+        df_stock_margin = margin_groups.get(stock_id)
+        if df_stock_margin is not None and not df_stock_margin.empty:
+            margin_records = _margin_to_records(df_stock_margin.sort_values("date"))
 
         # 7c. 法人籌碼
         chip_records = []
-        if not df_chip_all.empty:
-            df_stock_chip = df_chip_all[df_chip_all["stock_id"] == stock_id].copy()
-            if not df_stock_chip.empty:
-                df_stock_chip = df_stock_chip.sort_values("date")
-                chip_records = _chip_to_records(df_stock_chip)
+        df_stock_chip = chip_groups.get(stock_id)
+        if df_stock_chip is not None and not df_stock_chip.empty:
+            chip_records = _chip_to_records(df_stock_chip.sort_values("date"))
 
         # 7d. 集保
         tdcc_records = []
-        if not df_tdcc_all.empty and "stock_id" in df_tdcc_all.columns:
-            df_stock_tdcc = df_tdcc_all[df_tdcc_all["stock_id"] == stock_id].copy()
-            if not df_stock_tdcc.empty:
-                df_stock_tdcc = df_stock_tdcc.sort_values("date")
-                tdcc_records = _tdcc_to_records(df_stock_tdcc)
+        df_stock_tdcc = tdcc_groups.get(stock_id)
+        if df_stock_tdcc is not None and not df_stock_tdcc.empty:
+            tdcc_records = _tdcc_to_records(
+                df_stock_tdcc.sort_values("date"),
+                already_normalized=True,
+            )
 
         # 7e. 組裝 JSON
         now_str = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
@@ -755,9 +759,53 @@ def _compute_bband_last_point(
     return bband_upper, bband_lower
 
 
+def _group_by_stock_id(df: Optional[pd.DataFrame]) -> dict[str, pd.DataFrame]:
+    """將 DataFrame 依 stock_id 預先分組，供個股迴圈 O(1) 查詢"""
+    if df is None or df.empty or "stock_id" not in df.columns:
+        return {}
+    return {str(sid): group for sid, group in df.groupby("stock_id", sort=False)}
+
+
+def _load_tdcc_grouped(tdcc_dir: str, max_len: int) -> dict[str, pd.DataFrame]:
+    """
+    在迴圈外一次讀取最新 max_len + 1 個 weekly_tdcc Parquet，
+    執行標準化（相容新舊中英欄位）並依 stock_id 分組回傳。
+    """
+    if not os.path.isdir(tdcc_dir):
+        return {}
+
+    parquet_files = sorted(
+        f for f in os.listdir(tdcc_dir) if f.endswith(".parquet")
+    )
+    if not parquet_files:
+        return {}
+
+    selected = parquet_files[-(max_len + 1):]
+    dfs = []
+    for fname in selected:
+        fpath = os.path.join(tdcc_dir, fname)
+        try:
+            df = pd.read_parquet(fpath, engine="pyarrow")
+            if not df.empty:
+                df = normalize_tdcc_dataframe(df)
+                if not df.empty and "stock_id" in df.columns:
+                    dfs.append(df)
+        except Exception as e:
+            logger.warning(f"  略過 TDCC 檔案 {fname}: {e}")
+            continue
+
+    if not dfs:
+        return {}
+
+    combined = pd.concat(dfs, ignore_index=True)
+    if "date" in combined.columns:
+        combined = combined.sort_values("date")
+    return _group_by_stock_id(combined)
+
+
 def _update_price_incremental(
     existing_records: list[dict],
-    new_df: pd.DataFrame,
+    new_df: Optional[pd.DataFrame],
     stock_id: str,
     max_len: int,
 ) -> list[dict]:
@@ -778,10 +826,13 @@ def _update_price_incremental(
     if new_df is None or new_df.empty:
         return existing_records
 
-    # 過濾該股票的當日資料
-    df_stock = new_df[new_df["stock_id"] == stock_id]
-    if df_stock.empty:
-        return existing_records
+    # 取得該股票的當日資料（若傳入已是預分組單股 DataFrame，直接取用避免重複掃描）
+    if len(new_df) == 1 and str(new_df["stock_id"].iat[0]) == stock_id:
+        df_stock = new_df
+    else:
+        df_stock = new_df[new_df["stock_id"] == stock_id]
+        if df_stock.empty:
+            return existing_records
 
     # 取得當日資料（取最後一筆，當日可能只有一筆）
     latest_row = df_stock.iloc[-1]
@@ -833,18 +884,20 @@ def _update_price_incremental(
 
 def _update_margin_incremental(
     existing_records: list[dict],
-    new_df: pd.DataFrame,
+    new_df: Optional[pd.DataFrame],
     stock_id: str,
     max_len: int,
 ) -> list[dict]:
     """增量更新融資券資料"""
-    if new_df.empty:
+    if new_df is None or new_df.empty:
         return existing_records
 
-    # 過濾該股票的當日資料
-    df_stock = new_df[new_df["stock_id"] == stock_id]
-    if df_stock.empty:
-        return existing_records
+    if len(new_df) == 1 and str(new_df["stock_id"].iat[0]) == stock_id:
+        df_stock = new_df
+    else:
+        df_stock = new_df[new_df["stock_id"] == stock_id]
+        if df_stock.empty:
+            return existing_records
 
     new_records = _margin_to_records(df_stock.sort_values("date"))
     return _append_array(existing_records, new_records, max_len)
@@ -852,17 +905,20 @@ def _update_margin_incremental(
 
 def _update_chip_incremental(
     existing_records: list[dict],
-    new_df: pd.DataFrame,
+    new_df: Optional[pd.DataFrame],
     stock_id: str,
     max_len: int,
 ) -> list[dict]:
     """增量更新法人籌碼資料"""
-    if new_df.empty:
+    if new_df is None or new_df.empty:
         return existing_records
 
-    df_stock = new_df[new_df["stock_id"] == stock_id]
-    if df_stock.empty:
-        return existing_records
+    if len(new_df) == 1 and str(new_df["stock_id"].iat[0]) == stock_id:
+        df_stock = new_df
+    else:
+        df_stock = new_df[new_df["stock_id"] == stock_id]
+        if df_stock.empty:
+            return existing_records
 
     new_records = _chip_to_records(df_stock.sort_values("date"))
     return _append_array(existing_records, new_records, max_len)
@@ -898,6 +954,12 @@ def update_tdcc_stock_jsons() -> int:
         logger.warning("[tdcc_stock] 無個股 JSON")
         return 0
 
+    # 在迴圈外一次載入並分組 weekly_tdcc
+    tdcc_groups = _load_tdcc_grouped(tdcc_dir, TDCC_MAX_RECORDS)
+    if not tdcc_groups:
+        logger.warning("[tdcc_stock] 無可用的 weekly_tdcc 資料")
+        return 0
+
     now_str = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     updated_count = 0
 
@@ -909,7 +971,7 @@ def update_tdcc_stock_jsons() -> int:
 
         old_tdcc = existing.get("tdcc", [])
         new_tdcc = _update_tdcc_incremental(
-            old_tdcc, tdcc_dir, stock_id, TDCC_MAX_RECORDS
+            old_tdcc, tdcc_groups, stock_id, TDCC_MAX_RECORDS
         )
 
         # 僅在實際變動時寫入（比較筆數或最後一筆日期）
@@ -934,49 +996,47 @@ def update_tdcc_stock_jsons() -> int:
 
 def _update_tdcc_incremental(
     existing_records: list[dict],
-    tdcc_dir: str,
+    tdcc_source,
     stock_id: str,
     max_len: int,
 ) -> list[dict]:
     """
     增量更新集保資料。
 
-    掃描 weekly_tdcc 目錄下最新的 max_len + 1 個 Parquet，
-    取出該股票的集保資料，若與既有的最後一筆日期不同則更新。
+    tdcc_source 支援三種型態：
+      - dict[str, pd.DataFrame]：迴圈外預先載入並依 stock_id 分組的快取（推薦）
+      - pd.DataFrame：已載入之單股或多股 TDCC DataFrame
+      - str：weekly_tdcc 目錄路徑（向後相容 fallback）
     """
-    if not os.path.isdir(tdcc_dir):
+    if tdcc_source is None:
         return existing_records
 
-    parquet_files = sorted(
-        [f for f in os.listdir(tdcc_dir) if f.endswith(".parquet")]
-    )
-    if not parquet_files:
+    if isinstance(tdcc_source, dict):
+        df_stock = tdcc_source.get(stock_id)
+        if df_stock is None or df_stock.empty:
+            return existing_records
+        new_records = _tdcc_to_records(df_stock, already_normalized=True)
+    elif isinstance(tdcc_source, pd.DataFrame):
+        if tdcc_source.empty:
+            return existing_records
+        df_norm = normalize_tdcc_dataframe(tdcc_source)
+        if "stock_id" not in df_norm.columns:
+            return existing_records
+        df_stock = df_norm[df_norm["stock_id"] == stock_id]
+        if df_stock.empty:
+            return existing_records
+        new_records = _tdcc_to_records(df_stock, already_normalized=True)
+    elif isinstance(tdcc_source, str):
+        tdcc_groups = _load_tdcc_grouped(tdcc_source, max_len)
+        df_stock = tdcc_groups.get(stock_id)
+        if df_stock is None or df_stock.empty:
+            return existing_records
+        new_records = _tdcc_to_records(df_stock, already_normalized=True)
+    else:
         return existing_records
 
-    # 取最新 max_len + 1 個檔案
-    selected = parquet_files[-(max_len + 1):]
-
-    dfs = []
-    for fname in selected:
-        fpath = os.path.join(tdcc_dir, fname)
-        try:
-            df = pd.read_parquet(fpath, engine="pyarrow")
-            if not df.empty:
-                df = normalize_tdcc_dataframe(df)
-                if "stock_id" in df.columns:
-                    df_stock = df[df["stock_id"] == stock_id]
-                    if not df_stock.empty:
-                        dfs.append(df_stock)
-        except Exception:
-            continue
-
-    if not dfs:
+    if not new_records:
         return existing_records
-
-    combined = pd.concat(dfs, ignore_index=True)
-    combined = combined.sort_values("date")
-
-    new_records = _tdcc_to_records(combined)
 
     # 只保留最新 max_len 筆
     if len(new_records) > max_len:
@@ -1031,10 +1091,15 @@ def update_daily(target_date: str) -> int:
                 if name_str:
                     stock_names[sid_str] = name_str
 
-    # 4. 逐檔更新
+    # 4. 在迴圈外預先分組與載入集保資料，避免每檔股票重複掃描與讀檔
     tdcc_dir = os.path.join(
         _resolve_project_root(), DATA_DIR, "parquet", "weekly_tdcc"
     )
+    price_groups = _group_by_stock_id(df_price_today)
+    margin_groups = _group_by_stock_id(df_margin_today)
+    chip_groups = _group_by_stock_id(df_chip_today)
+    tdcc_groups = _load_tdcc_grouped(tdcc_dir, TDCC_MAX_RECORDS)
+
     now_str = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     update_count = 0
 
@@ -1064,7 +1129,7 @@ def update_daily(target_date: str) -> int:
         # 更新價格
         existing["price"] = _update_price_incremental(
             existing.get("price", []),
-            df_price_today,
+            price_groups.get(stock_id),
             stock_id,
             PRICE_MAX_RECORDS,
         )
@@ -1072,7 +1137,7 @@ def update_daily(target_date: str) -> int:
         # 更新融資券
         existing["margin"] = _update_margin_incremental(
             existing.get("margin", []),
-            df_margin_today,
+            margin_groups.get(stock_id),
             stock_id,
             MARGIN_MAX_RECORDS,
         )
@@ -1080,7 +1145,7 @@ def update_daily(target_date: str) -> int:
         # 更新法人籌碼
         existing["institutional"] = _update_chip_incremental(
             existing.get("institutional", []),
-            df_chip_today,
+            chip_groups.get(stock_id),
             stock_id,
             CHIP_MAX_RECORDS,
         )
@@ -1089,7 +1154,7 @@ def update_daily(target_date: str) -> int:
         # 集保為週資料，僅在 tdcc 有新檔案時才變動
         existing["tdcc"] = _update_tdcc_incremental(
             existing.get("tdcc", []),
-            tdcc_dir,
+            tdcc_groups,
             stock_id,
             TDCC_MAX_RECORDS,
         )
