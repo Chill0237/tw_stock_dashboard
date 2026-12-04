@@ -1,4 +1,21 @@
 // ──────────────────────────────────────────
+// 共用股票索引單例載入（避免多個模組重複 fetch index.json）
+// ──────────────────────────────────────────
+let _sharedStockIndexPromise = null;
+window.getStockIndex = function getStockIndex() {
+    if (!_sharedStockIndexPromise) {
+        _sharedStockIndexPromise = fetch("./api/stock/index.json")
+            .then(r => (r.ok ? r.json() : []))
+            .then(data => (Array.isArray(data) ? data : []))
+            .catch(e => {
+                console.warn("[getStockIndex] index.json 載入失敗:", e);
+                return [];
+            });
+    }
+    return _sharedStockIndexPromise;
+};
+
+// ──────────────────────────────────────────
 // Konami Code 偵測與 PAT 輸入 Modal
 // ──────────────────────────────────────────
 (() => {
@@ -187,8 +204,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     initActiveTab();
     setupTabListeners();
     setupWatchlistListeners();
+    initDateSelector();
     loadDropdownDates();
-    fetchAndRender("latest");
 
     // ──────────────────────────────────────────
     // 1. 在每個 tab-content 內生成卡片容器
@@ -356,31 +373,41 @@ document.addEventListener("DOMContentLoaded", async () => {
     async function loadDropdownDates() {
         try {
             const res = await fetch("./api/dates.json");
-            if (!res.ok) return;
+            if (!res.ok) {
+                await fetchAndRender("latest");
+                return;
+            }
             const dates = await res.json();
 
             // 建立 dropdown items
             const fragments = [];
             fragments.push(`<div class="px-2.5 py-1.5 text-xs cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-900 text-slate-800 dark:text-slate-200" data-date-value="latest">latest</div>`);
-            dates.forEach(date => {
-                const label = `${date.slice(0,4)}-${date.slice(4,6)}-${date.slice(6,8)}`;
-                fragments.push(`<div class="px-2.5 py-1.5 text-xs cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-900 text-slate-800 dark:text-slate-200" data-date-value="${date}">${label}</div>`);
-            });
+            if (Array.isArray(dates)) {
+                dates.forEach(date => {
+                    const label = `${date.slice(0,4)}-${date.slice(4,6)}-${date.slice(6,8)}`;
+                    fragments.push(`<div class="px-2.5 py-1.5 text-xs cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-900 text-slate-800 dark:text-slate-200" data-date-value="${date}">${label}</div>`);
+                });
+            }
             dateSelectDropdown.innerHTML = fragments.join("");
 
-            // 恢復上次選取日期（自選 tab 強制 latest）
-            const saved = (_currentTabId === "tab-watchlist")
+            // 恢復上次選取日期（自選 tab 或已不在 dates.json 中者退回 latest）
+            let saved = (_currentTabId === "tab-watchlist")
                 ? "latest"
                 : (localStorage.getItem("SELECTED_DATE") || "latest");
+            if (saved !== "latest" && (!Array.isArray(dates) || !dates.includes(saved))) {
+                saved = "latest";
+                localStorage.setItem("SELECTED_DATE", "latest");
+            }
             _selectedDate = saved;
             dateSelectLabel.textContent = saved === "latest" ? "latest" : `${saved.slice(0,4)}-${saved.slice(4,6)}-${saved.slice(6,8)}`;
 
-            initDateSelector();
-
-            // 恢復日期後觸發渲染
-            fetchAndRender(_selectedDate);
+            // 恢復日期後觸發一次渲染
+            await fetchAndRender(_selectedDate);
         } catch (e) {
             console.error("dates.json load error:", e);
+            _selectedDate = "latest";
+            if (dateSelectLabel) dateSelectLabel.textContent = "latest";
+            await fetchAndRender("latest");
         }
     }
 

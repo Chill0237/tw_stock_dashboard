@@ -135,8 +135,10 @@
         let searchIndex = [];
         let debounceTimer = null;
 
-        // 載入 index.json（若 StockModal 已載入可直接用其 stockIndex，但為獨立性另載一份）
-        fetch("./api/stock/index.json").then(r => r.json()).then(data => { searchIndex = data; }).catch(() => {});
+        // 共用 app.js 單例載入 index.json
+        (window.getStockIndex ? window.getStockIndex() : fetch("./api/stock/index.json").then(r => r.json()))
+            .then(data => { searchIndex = Array.isArray(data) ? data : []; })
+            .catch(() => {});
 
         function renderDropdown(query) {
             if (!query || query.length < 1) { dropdown.classList.add("hidden"); dropdown.innerHTML = ""; return; }

@@ -59,11 +59,13 @@ window.WatchlistManagerModal = (() => {
   // ──────────────────────────────────────────────
   function _loadStockIndex() {
     if (_stockIndexPromise) return _stockIndexPromise;
-    _stockIndexPromise = fetch('./api/stock/index.json')
-      .then(r => r.ok ? r.json() : [])
+    const loader = typeof window.getStockIndex === 'function'
+      ? window.getStockIndex()
+      : fetch('./api/stock/index.json').then(r => r.ok ? r.json() : []);
+    _stockIndexPromise = loader
       .then(data => {
         _stockIndexMap = {};
-        data.forEach(item => {
+        (Array.isArray(data) ? data : []).forEach(item => {
           _stockIndexMap[item.stock_id] = item.stock_name;
           _stockIndexMap[item.stock_name] = item.stock_id;
         });

@@ -17,8 +17,8 @@
 window.StockModal = (() => {
   'use strict';
 
-  let stockIndex = [];
   let currentStockId = null;
+  let currentStockData = null;
   let lwcChart = null;
   let lwcCandleSeries = null;
   let lwcVolumeSeries = null;
@@ -77,7 +77,7 @@ window.StockModal = (() => {
     buildModalDOM();
     cacheElements();
     bindEvents();
-    loadStockIndex().then(() => bindTableRowClicks());
+    bindTableRowClicks();
   }
 
   function buildModalDOM() {
@@ -591,10 +591,6 @@ window.StockModal = (() => {
     chartJsInstance.update('none');
   }
 
-  async function loadStockIndex() {
-    try { const r = await fetch('./api/stock/index.json'); if (r.ok) stockIndex = await r.json(); } catch (e) { console.warn('[StockModal] index.json 載入失敗:', e); }
-  }
-
   function bindTableRowClicks() {
     const main = document.querySelector('main');
     if (!main) return;
@@ -610,6 +606,7 @@ window.StockModal = (() => {
   async function openStockModal(stockId) {
     if (!stockId) return;
     currentStockId = stockId;
+    currentStockData = null;
     els.overlay.classList.remove('hidden');
     els.headerInfo.innerHTML = `<span class="text-lg font-bold text-gray-900 dark:text-slate-100">${stockId}</span><span class="text-gray-400 dark:text-slate-600 text-xs ml-2">載入中...</span>`;
     els.btnCmoney.classList.add('hidden');
@@ -621,6 +618,8 @@ window.StockModal = (() => {
       const r = await fetch(`./api/stock/${stockId}.json`);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const data = await r.json();
+      if (currentStockId !== stockId) return;
+      currentStockData = data;
       renderHeader(data);
       renderCandlestick(data.price || []);
       updateModeUI();  // 同步按鈕與圖表狀態（保留上次關閉時的模式選擇）
@@ -647,6 +646,7 @@ window.StockModal = (() => {
     closeWatchlistDropdown();
     cleanupCharts();
     currentStockId = null;
+    currentStockData = null;
   }
 
   function cleanupCharts() {
@@ -835,12 +835,28 @@ window.StockModal = (() => {
 
   function renderSubTab(tab) {
     if (!currentStockId) return;
-    fetch(`./api/stock/${currentStockId}.json`).then(r => r.json()).then(data => {
+    const drawTab = (data) => {
       if (chartJsInstance) { chartJsInstance.destroy(); chartJsInstance = null; chartJsType = null; }
       if (tab === 'institutional') renderInstitutional(data.institutional || []);
       else if (tab === 'margin') renderMargin(data.margin || []);
       else if (tab === 'tdcc') { chartJsType = null; renderTdccPyramid(data.tdcc || []); }
-    }).catch(() => { els.subchartContainer.innerHTML = '<div class="absolute inset-0 flex items-center justify-center text-rose-600 dark:text-rose-500 text-xs">載入失敗</div>'; });
+    };
+    if (currentStockData) {
+      drawTab(currentStockData);
+      return;
+    }
+    const targetId = currentStockId;
+    fetch(`./api/stock/${targetId}.json`)
+      .then(r => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
+      .then(data => {
+        if (currentStockId !== targetId) return;
+        currentStockData = data;
+        drawTab(data);
+      })
+      .catch(() => { els.subchartContainer.innerHTML = '<div class="absolute inset-0 flex items-center justify-center text-rose-600 dark:text-rose-500 text-xs">載入失敗</div>'; });
   }
 
   function renderInstitutional(data) {
