@@ -40,11 +40,17 @@ from quant_system_v2.crawler.market_crawler import (
     fetch_tdcc_distribution,
 )
 from quant_system_v2.database.transform import standardize_dataframe
-from quant_system_v2.database.storage import save_dataframe, load_dataframe, _get_table_dir
+from quant_system_v2.database.storage import (
+    save_dataframe,
+    load_dataframe,
+    _get_table_dir,
+    cleanup_expired_parquets,
+)
 from quant_system_v2.api.export_json import export_dashboard_json_safe
 from quant_system_v2.utils.status_tracker import (
     load_status,
     save_status,
+    cleanup_old_status,
 )
 
 logger = logging.getLogger("quant_system_v2.run")
@@ -507,6 +513,20 @@ def main() -> None:
     except Exception as e:
         logger.error(f"  ❌ Snapshot 異常: {e}", exc_info=True)
     logger.info("")
+
+    # ── Step 6: 過期資料清理（僅每日排程執行，--date 回補時不觸發）──
+    if not args.date:
+        logger.info("=== Phase 4: 過期資料清理 ===")
+        try:
+            pq_res = cleanup_expired_parquets()
+            pq_deleted = sum(len(v) for v in pq_res.values())
+            st_deleted = len(cleanup_old_status())
+            logger.info(
+                f"  ✅ 清理完成: Parquet {pq_deleted} 檔, status.json {st_deleted} 筆"
+            )
+        except Exception as e:
+            logger.warning(f"  ⚠️  過期資料清理異常（不影響主流程）: {e}")
+        logger.info("")
 
     logger.info(f"{'='*50}")
     logger.info(f"  ✅ 所有流程執行完畢")
