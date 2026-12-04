@@ -117,8 +117,12 @@ def load_recent_dataframes(table_name: str, days: int) -> pd.DataFrame:
         logger.warning(f"[storage] 目錄不存在: {table_dir}")
         return pd.DataFrame()
 
-    # 列出所有 .parquet 檔案，按檔名排序（YYYYMMDD.parquet）
-    parquet_files = sorted(glob.glob(os.path.join(table_dir, "*.parquet")))
+    # 列出所有 .parquet 檔案，按檔名排序（僅限 YYYYMMDD.parquet）
+    parquet_files = sorted(
+        f for f in glob.glob(os.path.join(table_dir, "*.parquet"))
+        if os.path.splitext(os.path.basename(f))[0].isdigit()
+        and len(os.path.splitext(os.path.basename(f))[0]) == 8
+    )
 
     if not parquet_files:
         logger.warning(f"[storage] 目錄中無 Parquet 檔案: {table_dir}")
@@ -175,11 +179,14 @@ def load_dataframes_up_to(table_name: str, date_str: str, max_files: int) -> pd.
         logger.warning(f"[storage] 目錄中無 Parquet 檔案: {table_dir}")
         return pd.DataFrame()
 
-    # 篩選出檔名（不含副檔名）<= date_str 的檔案
+    # 篩選出檔名（不含副檔名）為 8 碼日期且 <= date_str 的檔案
     def _stem(path: str) -> str:
         return os.path.splitext(os.path.basename(path))[0]
 
-    filtered = [f for f in all_files if _stem(f) <= d]
+    filtered = [
+        f for f in all_files
+        if _stem(f).isdigit() and len(_stem(f)) == 8 and _stem(f) <= d
+    ]
 
     if not filtered:
         logger.warning(f"[storage] 無 <= {d} 的檔案: {table_name}")

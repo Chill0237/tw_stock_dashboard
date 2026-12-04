@@ -134,7 +134,7 @@ def main():
         logger.info(f"Step 2: 重生成 Dashboard JSON ({len(dashboard_dates)} 日期): {dashboard_dates[0]} ~ {dashboard_dates[-1]}")
         for d in dashboard_dates:
             try:
-                path = export_dashboard_json_safe(d)
+                path = export_dashboard_json_safe(d, history_max_date=d)
                 if path:
                     logger.info(f"  [{d}] dashboard JSON: {path}")
                 else:

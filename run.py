@@ -331,8 +331,8 @@ def _phase2_export(target_date: str) -> None:
     """執行 Phase 2：核心運算 → JSON Dashboard 匯出"""
     logger.info(f"[Phase2] 核心運算與 JSON 匯出 ({target_date})...")
 
-    # 不傳 output_dir，由 export_dashboard_json_safe 自行解析
-    result_path = export_dashboard_json_safe(target_date)
+    # 不傳 output_dir，由 export_dashboard_json_safe 自行解析；傳入 history_max_date 避免回補偷看未來
+    result_path = export_dashboard_json_safe(target_date, history_max_date=target_date)
     if result_path:
         logger.info(f"  ✅ Dashboard JSON: {result_path}")
         save_status(target_date, {"dashboard": True})

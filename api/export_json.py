@@ -34,7 +34,7 @@ from typing import Optional
 import pandas as pd
 
 from quant_system_v2.config.settings import DEFAULT_TOP_N, DEFAULT_TOP_N_TDCC
-from quant_system_v2.database.storage import load_dataframe, load_recent_dataframes, load_dataframes_up_to
+from quant_system_v2.database.storage import load_dataframe, load_dataframes_up_to
 from quant_system_v2.database.transform import normalize_tdcc_dataframe
 from quant_system_v2.core.chip_analyzer import (
     institutional_buysell_period_rank,
@@ -262,8 +262,8 @@ def export_dashboard_json(
         date_str: 日期字串，YYYYMMDD 或 YYYY-MM-DD
         output_path: JSON 輸出檔案的完整路徑
         history_max_date: 歷史資料的上限日期（YYYYMMDD），
-            用於 Backfill 時確保 streak/vol surge 等指標只看目標日期以前的資料。
-            預設 None（不對歷史資料做日期過濾，適用每日執行）。 
+            用於確保 streak/vol surge/TDCC 等指標只看目標日期以前的資料。
+            預設 None 時自動使用 date_str 作為上限日期。
 
     Returns:
         bool: True 代表成功寫入，False 代表所有指標皆失敗
@@ -288,25 +288,24 @@ def export_dashboard_json(
         return False
 
     # 多日資料（用於連買掃描 / 爆量 / 週量計算）
-    df_chip_history = load_recent_dataframes("daily_chip", 30)
-    df_price_history = load_recent_dataframes("daily_price", 30)
+    # 統一以 load_dataframes_up_to 載入截至目標日期（或 history_max_date）的最近 N 檔，
+    # 避免回補歷史日期時偷看未來資料，或因只載入最新 30 檔而資料不足
+    max_dt_str = (history_max_date or d).replace("-", "")
+    df_chip_history = load_dataframes_up_to("daily_chip", max_dt_str, 30)
+    df_price_history = load_dataframes_up_to("daily_price", max_dt_str, 30)
 
-    # 若指定 history_max_date（Backfill 時），對歷史資料做日期上限過濾，
-    # 確保 streak / surge 等指標只看目標日期以前的資料，避免看到未來
-    if history_max_date is not None:
-        max_dt = pd.to_datetime(history_max_date)
+    # 防禦性列級日期上限過濾，確保不超過目標日期
+    max_dt = pd.to_datetime(max_dt_str)
+    if not df_chip_history.empty and "date" in df_chip_history.columns:
         df_chip_history = df_chip_history[df_chip_history["date"] <= max_dt]
+    if not df_price_history.empty and "date" in df_price_history.columns:
         df_price_history = df_price_history[df_price_history["date"] <= max_dt]
 
-    # 集保歷史資料（週資料，只看最近期資料）
-    # Backfill 時：使用 load_dataframes_up_to，載入截至目標日期的最近 N 期
-    # 每日執行時：使用 load_recent_dataframes，載入系統中最新 N 期
-    if history_max_date is not None:
-        max_dt_str = history_max_date.replace("-", "")
-        df_tdcc_history = load_dataframes_up_to("weekly_tdcc", max_dt_str, 10)
-    else:
-        df_tdcc_history = load_recent_dataframes("weekly_tdcc", 10)
+    # 集保歷史資料（週資料，載入截至目標日期的最近 10 期）
+    df_tdcc_history = load_dataframes_up_to("weekly_tdcc", max_dt_str, 10)
     df_tdcc_history = normalize_tdcc_dataframe(df_tdcc_history)
+    if not df_tdcc_history.empty and "date" in df_tdcc_history.columns:
+        df_tdcc_history = df_tdcc_history[df_tdcc_history["date"] <= max_dt]
 
     # ── 全量過濾非現貨商品（影響所有指標：法人買賣超、融資券、連買、爆量、大戶）──
     # 在所有 DataFrame 交給 Core 運算前排除 ETF / 權證 / REITs / ETN / TDR，
@@ -664,8 +663,8 @@ def export_dashboard_json_safe(
         date_str: 日期字串，YYYYMMDD 或 YYYY-MM-DD
         output_dir: 輸出目錄（選填）
         history_max_date: 歷史資料的上限日期（YYYYMMDD），
-            用於 Backfill 時確保 streak/vol surge 等指標只看目標日期以前的資料。
-            預設 None（不對歷史資料做日期過濾，適用每日執行）。
+            用於確保 streak/vol surge/TDCC 等指標只看目標日期以前的資料。
+            預設 None 時自動使用 date_str 作為上限日期。
 
     Returns:
         str: 輸出檔案的完整路徑（若失敗則回傳空字串）
