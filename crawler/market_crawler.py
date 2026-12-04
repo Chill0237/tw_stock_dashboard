@@ -2,17 +2,20 @@
 台股市場資料爬蟲
 
 職責範圍（僅此而已）：
-  1. 發送 HTTP 請求至 TWSE / TPEx API
-  2. 將回應解析為原始 Pandas DataFrame（保留原始中文欄位名稱）
-  3. 不做任何欄位重新命名、型別轉換或數值清洗
+  1. 發送 HTTP 請求至 TWSE / TPEx / TDCC API（含最新交易日指針探測）
+  2. 將回應解析為原始 Pandas DataFrame（保留原始中文欄位名稱）或日期字串
+  3. 驗證回傳資料的實際交易日期是否與請求日期一致
+  4. 不做任何欄位重新命名、型別轉換或數值清洗
 
 依賴：僅 quant_system_v2.config.settings
 禁止：import database, 存取磁碟/Parquet, 任何資料清理
 """
 
+import re
 import time
 import random
 import logging
+from datetime import datetime
 from typing import Optional
 from io import StringIO
 
@@ -132,24 +135,142 @@ def _roc_date_to_param(date_str: str, sep: str = "/") -> str:
     return f"{roc_year}{sep}{d[4:6]}{sep}{d[6:8]}"
 
 
+_SEP_DATE_RE = re.compile(
+    r"^(?:中華民國|民國)?\s*(\d{2,4})\s*(?:[/\-.]|年)\s*(\d{1,2})\s*(?:[/\-.]|月)\s*(\d{1,2})\s*日?$"
+)
+
+
+def _normalize_api_date(raw_date: object) -> Optional[str]:
+    """
+    將 TWSE / TPEx API 回傳的日期欄位正規化為西元 YYYYMMDD 字串。
+
+    支援格式：
+      - 西元年："20260715"、"2026-07-15"、"2026/07/15"、"2026年07月15日"
+      - 民國年："115/07/15"、"115-07-15"、"1150715"、"990715"、"115年07月15日"
+        （僅當年份 < 1911 時才 + 1911）
+
+    無法解析或為空值時回傳 None。
+    """
+    if raw_date is None or isinstance(raw_date, bool):
+        return None
+
+    s = str(raw_date).strip()
+    if not s:
+        return None
+
+    if s.isdigit():
+        if len(s) == 8:
+            year, month, day = int(s[:4]), int(s[4:6]), int(s[6:8])
+        elif len(s) == 7:
+            year, month, day = int(s[:3]), int(s[3:5]), int(s[5:7])
+        elif len(s) == 6:
+            year, month, day = int(s[:2]), int(s[2:4]), int(s[4:6])
+        else:
+            return None
+    else:
+        m = _SEP_DATE_RE.match(s)
+        if not m:
+            return None
+        year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+    if year < 1911:
+        year += 1911
+
+    try:
+        datetime(year, month, day)
+    except ValueError:
+        return None
+
+    return f"{year:04d}{month:02d}{day:02d}"
+
+
+def _verify_response_date(
+    requested_yyyymmdd: str,
+    data: dict,
+    table: Optional[dict] = None,
+    label: str = "",
+) -> bool:
+    """
+    驗證 API 回傳的實際交易日期是否與請求日期一致。
+
+    優先檢查 table.get("date")（若有傳 table），其次檢查頂層 data.get("date")。
+    若回應結構中未帶日期欄位（None），放行回傳 True 以維持相容性；
+    若實際日期與請求日期不一致，記錄 warning 並回傳 False。
+    """
+    req_norm = _normalize_api_date(requested_yyyymmdd)
+    if req_norm is None:
+        req_norm = str(requested_yyyymmdd).replace("-", "").replace("/", "").strip()
+
+    actual_norm: Optional[str] = None
+    if isinstance(table, dict) and "date" in table:
+        actual_norm = _normalize_api_date(table.get("date"))
+    if actual_norm is None and isinstance(data, dict) and "date" in data:
+        actual_norm = _normalize_api_date(data.get("date"))
+
+    if actual_norm is None:
+        return True
+
+    if actual_norm != req_norm:
+        prefix = label or req_norm
+        logger.warning(
+            f"[{prefix}] 回傳日期 {actual_norm} 與請求日期 {req_norm} 不一致，跳過"
+        )
+        return False
+
+    return True
+
+
 def _extract_actual_date_from_tpex_table(table: dict) -> Optional[str]:
     """
-    從 TPEx 回傳的 table 中解析實際交易日期（民國年轉西元年）。
+    從 TPEx 回傳的 table 中解析實際交易日期（相容民國年與西元年）。
     回傳 YYYY-MM-DD 字串或 None。
     """
-    raw_date = table.get("date", "")
-    if not raw_date:
+    if not isinstance(table, dict):
         return None
-    try:
-        parts = raw_date.split("/")
-        if len(parts) == 3:
-            y = int(parts[0]) + 1911
-            m = int(parts[1])
-            d = int(parts[2])
-            return f"{y}-{m:02d}-{d:02d}"
-    except (ValueError, IndexError):
-        pass
-    return None
+    normalized = _normalize_api_date(table.get("date"))
+    if not normalized:
+        return None
+    return f"{normalized[:4]}-{normalized[4:6]}-{normalized[6:8]}"
+
+
+# ==========================================
+# 0. TWSE 指針 API — 最新交易日
+# ==========================================
+
+def fetch_market_date() -> Optional[str]:
+    """
+    不帶日期參數呼叫 TWSE MI_INDEX，從回應中提取最新交易日。
+
+    此 API 回傳 stat="OK" 且 date 為最後交易日（YYYYMMDD），
+    即使當天已收盤或休市，只要最近一次交易日存在就會回傳。
+
+    Returns:
+        str: YYYYMMDD 格式（8 碼純數字）的最新交易日
+        None: API 失敗、stat != "OK" 或日期格式異常
+    """
+    url = "https://www.twse.com.tw/exchangeReport/MI_INDEX"
+    params = {"response": "json"}
+
+    data = _fetch_json(url, params=params, label="指針日期")
+    if data is None:
+        return None
+
+    if data.get("stat") != "OK":
+        logger.warning(f"[指針日期] stat={data.get('stat')}")
+        return None
+
+    raw_date = data.get("date")
+    if not isinstance(raw_date, str):
+        logger.warning(f"[指針日期] 無效日期: {raw_date}")
+        return None
+
+    date_str = raw_date.strip()
+    if len(date_str) != 8 or not date_str.isdigit():
+        logger.warning(f"[指針日期] 無效日期: {date_str}")
+        return None
+
+    logger.info(f"[指針日期] 最新交易日: {date_str}")
+    return date_str
 
 
 # ==========================================
@@ -175,6 +296,7 @@ def fetch_twse_daily_quotes(date_str: str) -> Optional[pd.DataFrame]:
     # 找出包含證券代號與收盤價的 table
     target_rows = None
     target_fields = None
+    target_table = None
 
     if "tables" in data:
         for table in data["tables"]:
@@ -183,10 +305,14 @@ def fetch_twse_daily_quotes(date_str: str) -> Optional[pd.DataFrame]:
             if "證券代號" in fields and "收盤價" in fields:
                 target_rows = table.get("data", [])
                 target_fields = fields
+                target_table = table
                 break
     elif "fields8" in data:
         target_fields = [str(f).strip() for f in data["fields8"]]
         target_rows = data.get("data8", [])
+
+    if not _verify_response_date(d, data, table=target_table, label=f"上市價量 {date_str}"):
+        return None
 
     if target_rows is None or not target_fields:
         logger.warning(f"[{date_str}] 上市價量：無法定位資料表格")
@@ -224,25 +350,17 @@ def fetch_tpex_daily_quotes(date_str: str) -> Optional[pd.DataFrame]:
         return None
 
     table = tables[0]
+    if not _verify_response_date(d, data, table=table, label=f"上櫃價量 {date_str}"):
+        return None
+
     fields = table.get("fields", [])
     rows = table.get("data", [])
     if not fields or not rows:
         logger.warning(f"[{date_str}] 上櫃價量：fields 或 data 為空")
         return None
 
-    # 日期驗證：比對回傳日期與請求日期
-    actual_date = _extract_actual_date_from_tpex_table(table)
-    if actual_date:
-        request_dt = pd.to_datetime(d)
-        actual_dt = pd.to_datetime(actual_date)
-        if actual_dt != request_dt:
-            logger.warning(
-                f"[{date_str}] 上櫃價量回傳日期 {actual_date} 與請求日期不一致，跳過"
-            )
-            return None
-
     df = pd.DataFrame(rows, columns=fields)
-    df["日期"] = pd.to_datetime(actual_date if actual_date else d)
+    df["日期"] = pd.to_datetime(d)
     logger.info(f"[{date_str}] 上櫃價量: {len(df)} 筆")
     return df
 
@@ -270,6 +388,7 @@ def fetch_twse_institutional(date_str: str) -> Optional[pd.DataFrame]:
     # 找出包含買賣超欄位的 table
     target_rows = None
     target_fields = None
+    target_table = None
 
     if "tables" in data:
         for table in data["tables"]:
@@ -277,10 +396,14 @@ def fetch_twse_institutional(date_str: str) -> Optional[pd.DataFrame]:
             if any("買賣超" in f for f in fields):
                 target_rows = table.get("data", [])
                 target_fields = fields
+                target_table = table
                 break
     elif "fields" in data:
         target_fields = [str(f).strip() for f in data["fields"]]
         target_rows = data.get("data", [])
+
+    if not _verify_response_date(d, data, table=target_table, label=f"上市法人 {date_str}"):
+        return None
 
     if target_rows is None or not target_fields:
         logger.warning(f"[{date_str}] 上市法人：無法定位資料表格")
@@ -326,6 +449,9 @@ def fetch_tpex_institutional(date_str: str) -> Optional[pd.DataFrame]:
     # TPEx 回傳的 field 標題不足（僅 5 欄但實際 24 欄），
     # 取其 fields 做為參考，但直接用數字索引建立 DataFrame
     table = tables[0]
+    if not _verify_response_date(d, data, table=table, label=f"上櫃法人 {date_str}"):
+        return None
+
     fields = table.get("fields", [])
     rows = table.get("data", [])
     if not rows:
@@ -387,10 +513,14 @@ def fetch_twse_margin_trading(date_str: str) -> Optional[pd.DataFrame]:
     tables = data.get("tables", [])
     # 第二個 table 為個股明細
     if len(tables) < 2:
+        _verify_response_date(d, data, label=f"上市融資券 {date_str}")
         logger.warning(f"[{date_str}] 上市融資券：tables 結構異常 (<2)")
         return None
 
     table = tables[1]
+    if not _verify_response_date(d, data, table=table, label=f"上市融資券 {date_str}"):
+        return None
+
     rows = table.get("data", [])
     if not rows:
         logger.warning(f"[{date_str}] 上市融資券：data 為空")
@@ -461,6 +591,9 @@ def fetch_tpex_margin_trading(date_str: str) -> Optional[pd.DataFrame]:
         return None
 
     table = tables[0]
+    if not _verify_response_date(d, data, table=table, label=f"上櫃融資券 {date_str}"):
+        return None
+
     fields = table.get("fields", [])
     rows = table.get("data", [])
     if not fields or not rows:

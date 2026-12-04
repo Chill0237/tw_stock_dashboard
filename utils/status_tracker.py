@@ -1,12 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-狀態追蹤模組 — 指針 API + status.json 讀寫
+狀態追蹤模組 — status.json 讀寫
 
 職責範圍：
-  1. fetch_market_date()  — 不帶參數呼叫 MI_INDEX 取得最新交易日
-  2. load_status()        — 讀取指定日期的資料完整度（無紀錄時回傳全 false）
-  3. save_status()        — 部分更新指定日期的狀態欄位
-  4. get_all_status()     — 回傳完整 status.json（供前端使用）
+  1. load_status()    — 讀取指定日期的資料完整度（無紀錄時回傳全 false）
+  2. save_status()    — 部分更新指定日期的狀態欄位
+  3. get_all_status() — 回傳完整 status.json（供前端使用）
 
 目錄位置：docs/api/status.json（與 latest.json 並列，供前端 fetch）
 """
@@ -14,13 +13,7 @@
 import json
 import logging
 import os
-import sys
 from datetime import datetime
-from typing import Optional
-
-import requests
-
-from quant_system_v2.config.settings import DATA_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -55,56 +48,7 @@ def _get_status_path() -> str:
 
 
 # ──────────────────────────────────────────
-# 1. 指針 API — MI_INDEX（不帶參數）
-# ──────────────────────────────────────────
-
-
-def fetch_market_date() -> Optional[str]:
-    """
-    不帶任何參數呼叫 TWSE MI_INDEX，從回應中提取最新交易日。
-
-    此 API 回傳 stat="OK" 且 date 為最後交易日（YYYYMMDD），
-    即使當天已收盤或休市，只要最近一次交易日存在就會回傳。
-
-    Returns:
-        str: YYYYMMDD 格式的最新交易日
-        None: API 失敗或 stat != OK（例如週末、盤中未放榜）
-    """
-    url = "https://www.twse.com.tw/exchangeReport/MI_INDEX"
-    params = {"response": "json"}
-
-    try:
-        res = requests.get(url, params=params, timeout=15)
-        if res.status_code != 200:
-            logger.warning(f"[market_date] HTTP {res.status_code}")
-            return None
-
-        data = res.json()
-        if data.get("stat") != "OK":
-            logger.warning(f"[market_date] stat={data.get('stat')}")
-            return None
-
-        date_str = data.get("date", "")
-        if not date_str or not date_str.isdigit():
-            logger.warning(f"[market_date] 無效日期: {date_str}")
-            return None
-
-        logger.info(f"[market_date] 最新交易日: {date_str}")
-        return date_str
-
-    except requests.exceptions.Timeout:
-        logger.warning("[market_date] 連線超時")
-        return None
-    except requests.exceptions.ConnectionError as e:
-        logger.warning(f"[market_date] 連線錯誤: {e}")
-        return None
-    except Exception as e:
-        logger.warning(f"[market_date] 未知錯誤: {e}")
-        return None
-
-
-# ──────────────────────────────────────────
-# 2. 狀態讀寫
+# 狀態讀寫
 # ──────────────────────────────────────────
 
 

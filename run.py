@@ -16,6 +16,7 @@ V2 系統主控台 — 每日排程執行入口（狀態追蹤版）
 import argparse
 import logging
 import os
+import re
 import sys
 from datetime import datetime
 
@@ -27,6 +28,7 @@ if _project_root not in sys.path:
 import pandas as pd
 
 from quant_system_v2.crawler.market_crawler import (
+    fetch_market_date,
     fetch_twse_daily_quotes,
     fetch_twse_institutional,
     fetch_twse_margin_trading,
@@ -39,7 +41,6 @@ from quant_system_v2.database.transform import standardize_dataframe
 from quant_system_v2.database.storage import save_dataframe, load_dataframe
 from quant_system_v2.api.export_json import export_dashboard_json_safe
 from quant_system_v2.utils.status_tracker import (
-    fetch_market_date,
     load_status,
     save_status,
 )
@@ -65,22 +66,30 @@ def parse_args() -> argparse.Namespace:
 
 
 # ==========================================
-# 輔助函數：上市/上櫃識別
+# 輔助函數：有效證券代號檢查
 # ==========================================
+
+_VALID_STOCK_ID_RE = re.compile(r"^\d{4,6}[A-Za-z0-9]?$")
+
+
+def _has_valid_stocks(df: pd.DataFrame) -> bool:
+    """檢查標準化後的 DataFrame 是否包含至少一筆合法台股證券代號"""
+    if df is None or df.empty or "stock_id" not in df.columns:
+        return False
+    s = df["stock_id"].dropna().astype(str).str.strip()
+    if s.empty:
+        return False
+    return bool(s.str.match(_VALID_STOCK_ID_RE).any())
 
 
 def _has_twse_stocks(df: pd.DataFrame) -> bool:
-    """檢查 DataFrame 中是否包含上市股票（stock_id 以 1-6 開頭）"""
-    if df is None or df.empty or "stock_id" not in df.columns:
-        return False
-    return df["stock_id"].astype(str).str.match(r"^[1-6]").any()
+    """向後相容別名：台股上市/上櫃無法以字頭區分（如上市 8046/9910、上櫃 3293/5274），統一檢查合法證券代號"""
+    return _has_valid_stocks(df)
 
 
 def _has_tpex_stocks(df: pd.DataFrame) -> bool:
-    """檢查 DataFrame 中是否包含上櫃股票（stock_id 以 6-9 開頭且非上市）"""
-    if df is None or df.empty or "stock_id" not in df.columns:
-        return False
-    return df["stock_id"].astype(str).str.match(r"^[6-9]").any()
+    """向後相容別名：台股上市/上櫃無法以字頭區分（如上市 8046/9910、上櫃 3293/5274），統一檢查合法證券代號"""
+    return _has_valid_stocks(df)
 
 
 def _merge_with_existing(new_df: pd.DataFrame, table_name: str, target_date: str) -> pd.DataFrame:
@@ -138,13 +147,13 @@ def _phase1_crawl(target_date: str) -> bool:
         df = fetch_twse_daily_quotes(target_date)
         if df is not None and not df.empty:
             df_clean = standardize_dataframe(df)
-            if _has_twse_stocks(df_clean):
+            if _has_valid_stocks(df_clean):
                 price_frames.append(df_clean)
                 save_status(target_date, {"price_twse": True})
                 changed = True
                 logger.info(f"  ✅ 上市價量 {len(df_clean)} 筆")
             else:
-                logger.warning("  ⚠️  上市價量回傳無上市股票，跳過")
+                logger.warning("  ⚠️  上市價量回傳無有效證券代號，跳過")
         else:
             logger.warning("  ⚠️  上市價量 API 回傳空")
     else:
@@ -156,13 +165,13 @@ def _phase1_crawl(target_date: str) -> bool:
         df = fetch_tpex_daily_quotes(target_date)
         if df is not None and not df.empty:
             df_clean = standardize_dataframe(df)
-            if _has_tpex_stocks(df_clean):
+            if _has_valid_stocks(df_clean):
                 price_frames.append(df_clean)
                 save_status(target_date, {"price_tpex": True})
                 changed = True
                 logger.info(f"  ✅ 上櫃價量 {len(df_clean)} 筆")
             else:
-                logger.warning("  ⚠️  上櫃價量回傳無上櫃股票，跳過")
+                logger.warning("  ⚠️  上櫃價量回傳無有效證券代號，跳過")
         else:
             logger.warning("  ⚠️  上櫃價量 API 回傳空")
     else:
@@ -188,13 +197,13 @@ def _phase1_crawl(target_date: str) -> bool:
         df = fetch_twse_institutional(target_date)
         if df is not None and not df.empty:
             df_clean = standardize_dataframe(df)
-            if _has_twse_stocks(df_clean):
+            if _has_valid_stocks(df_clean):
                 chip_frames.append(df_clean)
                 save_status(target_date, {"chip_twse": True})
                 changed = True
                 logger.info(f"  ✅ 上市法人 {len(df_clean)} 筆")
             else:
-                logger.warning("  ⚠️  上市法人回傳無上市股票，跳過")
+                logger.warning("  ⚠️  上市法人回傳無有效證券代號，跳過")
         else:
             logger.warning("  ⚠️  上市法人 API 回傳空")
     else:
@@ -206,13 +215,13 @@ def _phase1_crawl(target_date: str) -> bool:
         df = fetch_tpex_institutional(target_date)
         if df is not None and not df.empty:
             df_clean = standardize_dataframe(df)
-            if _has_tpex_stocks(df_clean):
+            if _has_valid_stocks(df_clean):
                 chip_frames.append(df_clean)
                 save_status(target_date, {"chip_tpex": True})
                 changed = True
                 logger.info(f"  ✅ 上櫃法人 {len(df_clean)} 筆")
             else:
-                logger.warning("  ⚠️  上櫃法人回傳無上櫃股票，跳過")
+                logger.warning("  ⚠️  上櫃法人回傳無有效證券代號，跳過")
         else:
             logger.warning("  ⚠️  上櫃法人 API 回傳空")
     else:
@@ -237,13 +246,13 @@ def _phase1_crawl(target_date: str) -> bool:
         df = fetch_twse_margin_trading(target_date)
         if df is not None and not df.empty:
             df_clean = standardize_dataframe(df)
-            if _has_twse_stocks(df_clean):
+            if _has_valid_stocks(df_clean):
                 margin_frames.append(df_clean)
                 save_status(target_date, {"margin_twse": True})
                 changed = True
                 logger.info(f"  ✅ 上市融資券 {len(df_clean)} 筆")
             else:
-                logger.warning("  ⚠️  上市融資券回傳無上市股票，跳過")
+                logger.warning("  ⚠️  上市融資券回傳無有效證券代號，跳過")
         else:
             logger.warning("  ⚠️  上市融資券 API 回傳空")
     else:
@@ -255,13 +264,13 @@ def _phase1_crawl(target_date: str) -> bool:
         df = fetch_tpex_margin_trading(target_date)
         if df is not None and not df.empty:
             df_clean = standardize_dataframe(df)
-            if _has_tpex_stocks(df_clean):
+            if _has_valid_stocks(df_clean):
                 margin_frames.append(df_clean)
                 save_status(target_date, {"margin_tpex": True})
                 changed = True
                 logger.info(f"  ✅ 上櫃融資券 {len(df_clean)} 筆")
             else:
-                logger.warning("  ⚠️  上櫃融資券回傳無上櫃股票，跳過")
+                logger.warning("  ⚠️  上櫃融資券回傳無有效證券代號，跳過")
         else:
             logger.warning("  ⚠️  上櫃融資券 API 回傳空")
     else:
