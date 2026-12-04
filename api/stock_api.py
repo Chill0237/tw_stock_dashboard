@@ -624,6 +624,22 @@ _MAX_WINDOW_BEFORE = max(MA_WINDOWS) - 1  # 239
 """最大 MA window (240) 需要的前置筆數，用於增量更新時只取最後這些 close 計算新資料的 MA。"""
 
 
+def _locf_fill(closes: list) -> list:
+    """
+    對收盤價陣列執行向前填充（LOCF, Last Observation Carried Forward）：
+    停牌日（None）以前一交易日有效收盤價填充；開頭尚無有效值前的 None 維持為 None。
+    """
+    last_valid = None
+    filled = []
+    for v in closes:
+        if v is not None:
+            last_valid = v
+            filled.append(v)
+        else:
+            filled.append(last_valid)  # 若至今尚無有效值則為 None
+    return filled
+
+
 def _compute_ma_last_point(closes: list) -> dict:
     """
     對 closes 陣列的最後一筆計算 ma5~ma240。
@@ -644,18 +660,10 @@ def _compute_ma_last_point(closes: list) -> dict:
         dict: { "ma5": ..., "ma10": ..., ..., "ma240": ... }
               若長度不足 window，該 ma 設為 None
     """
-    # LOCF：將 None 替換為最近一個有效收盤價
-    last_valid = None
-    filled = []
-    for v in closes:
-        if v is not None:
-            last_valid = v
-            filled.append(v)
-        else:
-            filled.append(last_valid)  # 若至今尚無有效值則為 None
+    filled = _locf_fill(closes)
 
     # 若全部為 None，所有 MA 皆 None
-    if last_valid is None:
+    if not filled or filled[-1] is None:
         return {MA_COLUMNS[w]: None for w in MA_WINDOWS}
 
     mas = {}
@@ -675,6 +683,38 @@ def _compute_ma_last_point(closes: list) -> dict:
     return mas
 
 
+def _compute_bband_last_point(
+    closes: list,
+) -> tuple[Optional[float], Optional[float]]:
+    """
+    對 closes 陣列的最後一筆計算 20 日布林通道（20MA ± 2σ，ddof=1）。
+
+    與 _compute_ma_last_point() 一致，透過 _locf_fill() 對停牌日（None）向前填充後
+    再取最後 20 筆計算，確保與批次計算 _compute_price_with_mas() 的 ffill() 行為一致。
+
+    Args:
+        closes: 包含前置資料 + 新資料的 close 值陣列（由舊到新）
+
+    Returns:
+        tuple[Optional[float], Optional[float]]: (bband_upper, bband_lower)
+        若有效樣本不足 20 筆（例如新上市前 19 日或開頭含 None），回傳 (None, None)
+    """
+    filled = _locf_fill(closes)
+    if len(filled) < 20:
+        return None, None
+
+    window = filled[-20:]
+    if None in window:
+        return None, None
+
+    arr = np.array(window, dtype=float)
+    ma20_val = float(np.mean(arr))
+    std20_val = float(np.std(arr, ddof=1))
+    bband_upper = _safe_float(round(ma20_val + (2 * std20_val), 2))
+    bband_lower = _safe_float(round(ma20_val - (2 * std20_val), 2))
+    return bband_upper, bband_lower
+
+
 def _update_price_incremental(
     existing_records: list[dict],
     new_df: pd.DataFrame,
@@ -688,9 +728,9 @@ def _update_price_incremental(
       1. 將新資料（當日）轉為 record
       2. 若已存在相同 date，跳過
       3. 從既有 records 最後取出 239 筆 close +
-         新資料的 close → 對最後一筆計算 ma5~ma240
-      4. 從既有 records 最後取出 19 筆 close +
-         新資料的 close → 計算 bband_upper/lower（np.std ddof=1，與 Pandas 一致）
+         新資料的 close → 透過 LOCF 向前填充停牌日後，對最後一筆計算 ma5~ma240
+      4. 沿用同一組 trailing_closes 經 LOCF 填充後的最後 20 筆 →
+         計算 bband_upper/lower（np.std ddof=1，停牌處理與批次 ffill 完全一致）
       5. 將新 record append 到陣列末端，截斷至 max_len 筆
 
     關鍵：不重建既有 records 的 MA/BB，歷史 MA/BB 是歷史事實，不會因新資料而改變。
@@ -713,33 +753,18 @@ def _update_price_incremental(
         return existing_records
 
     # 從既有 records 取出最後 239 筆的 close（ascending，最末即最新）
-    # 保留 None（停牌日），由 _compute_ma_last_point() 內部 LOCF 處理
+    # 保留 None（停牌日），由 _compute_ma_last_point / _compute_bband_last_point 內部 LOCF 處理
     trailing_closes = [
         r["close"] for r in existing_records[-_MAX_WINDOW_BEFORE:]
     ]
 
-    # 加入新 close（可能為 None，由 _compute_ma_last_point LOCF 處理）
+    # 加入新 close（可能為 None，由 LOCF 處理）
     new_close = _safe_float(latest_row.get("close_price"))
     trailing_closes.append(new_close)
 
-    # 計算新資料的 MA
+    # 計算新資料的 MA 與 20 日布林通道（皆使用 LOCF 處理停牌日）
     mas = _compute_ma_last_point(trailing_closes)
-
-    # 計算布林通道：取歷史最後 19 筆 close + 當日 close = 20 筆
-    bband20_closes = [
-        r["close"] for r in existing_records[-19:]
-        if r.get("close") is not None
-    ]
-    bband_upper = None
-    bband_lower = None
-    if new_close is not None:
-        bband20_closes.append(new_close)
-        if len(bband20_closes) >= 20:
-            arr = np.array(bband20_closes[-20:], dtype=float)
-            ma20_val = float(np.mean(arr))
-            std20_val = float(np.std(arr, ddof=1))
-            bband_upper = round(ma20_val + (2 * std20_val), 2)
-            bband_lower = round(ma20_val - (2 * std20_val), 2)
+    bband_upper, bband_lower = _compute_bband_last_point(trailing_closes)
 
     # 建立新 record
     new_record = {
