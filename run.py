@@ -14,11 +14,13 @@ V2 系統主控台 — 每日排程執行入口（狀態追蹤版）
 """
 
 import argparse
+import json
 import logging
 import os
 import re
 import sys
 from datetime import datetime
+from typing import Optional
 
 # 確保專案根目錄在 sys.path 中（支援從任意位置執行）
 _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,7 +40,7 @@ from quant_system_v2.crawler.market_crawler import (
     fetch_tdcc_distribution,
 )
 from quant_system_v2.database.transform import standardize_dataframe
-from quant_system_v2.database.storage import save_dataframe, load_dataframe
+from quant_system_v2.database.storage import save_dataframe, load_dataframe, _get_table_dir
 from quant_system_v2.api.export_json import export_dashboard_json_safe
 from quant_system_v2.utils.status_tracker import (
     load_status,
@@ -322,6 +324,58 @@ def _phase1_crawl(target_date: str) -> bool:
     return changed
 
 
+def _is_latest_trading_date(target_date: str) -> tuple[bool, Optional[str]]:
+    """
+    判斷 target_date (YYYYMMDD) 是否為已知最新交易日。
+    檢查 daily_price Parquet、現有 snapshot.json 與 dates.json 的最大日期，
+    避免 run.py --date 補舊日期時讓 snapshot.json 倒退。
+    """
+    d = target_date.replace("-", "")
+    candidates: list[str] = []
+
+    price_dir = _get_table_dir("daily_price")
+    if os.path.isdir(price_dir):
+        for fname in os.listdir(price_dir):
+            if fname.endswith(".parquet"):
+                stem = fname[:-8]
+                if len(stem) == 8 and stem.isdigit():
+                    candidates.append(stem)
+
+    api_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "api")
+
+    snapshot_path = os.path.join(api_dir, "snapshot.json")
+    if os.path.exists(snapshot_path):
+        try:
+            with open(snapshot_path, "r", encoding="utf-8") as f:
+                snap_date = str(json.load(f).get("date", "")).replace("-", "")
+            if len(snap_date) == 8 and snap_date.isdigit():
+                candidates.append(snap_date)
+        except Exception:
+            pass
+
+    dates_path = os.path.join(api_dir, "dates.json")
+    if os.path.exists(dates_path):
+        try:
+            with open(dates_path, "r", encoding="utf-8") as f:
+                dates_list = json.load(f)
+            if isinstance(dates_list, list):
+                valid_dates = [
+                    str(x).replace("-", "")
+                    for x in dates_list
+                    if len(str(x).replace("-", "")) == 8 and str(x).replace("-", "").isdigit()
+                ]
+                if valid_dates:
+                    candidates.append(max(valid_dates))
+        except Exception:
+            pass
+
+    if not candidates:
+        return True, None
+
+    latest_known = max(candidates)
+    return d >= latest_known, latest_known
+
+
 # ==========================================
 # Phase 2：Core → API Export
 # ==========================================
@@ -438,12 +492,18 @@ def main() -> None:
     logger.info("=== Phase 3.5: 個股總表 snapshot ===")
     logger.info("")
     try:
-        from quant_system_v2.api.snapshot_api import export_daily_snapshot
-        snapshot_path = export_daily_snapshot(target_date)
-        if snapshot_path:
-            logger.info(f"  ✅ Snapshot: {snapshot_path}")
+        is_latest, latest_known = _is_latest_trading_date(target_date)
+        if not is_latest:
+            logger.info(
+                f"  [Skip] 目標日期 {target_date} 早於最新交易日 {latest_known}，不更新 snapshot.json"
+            )
         else:
-            logger.warning("  ⚠️  Snapshot 產出失敗（可能無 daily_price 資料）")
+            from quant_system_v2.api.snapshot_api import export_daily_snapshot
+            snapshot_path = export_daily_snapshot(target_date)
+            if snapshot_path:
+                logger.info(f"  ✅ Snapshot: {snapshot_path}")
+            else:
+                logger.warning("  ⚠️  Snapshot 產出失敗（可能無 daily_price 資料）")
     except Exception as e:
         logger.error(f"  ❌ Snapshot 異常: {e}", exc_info=True)
     logger.info("")

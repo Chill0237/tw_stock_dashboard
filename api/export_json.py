@@ -189,26 +189,15 @@ DASHBOARD_RETENTION_DAYS = 22
 """
 
 
-def _write_static_api_files(output_dir: str, current_date: str) -> None:
+def _write_static_api_files(output_dir: str, current_date: str = "") -> None:
     """
     完善 Static API 輸出邏輯：
-      1. 複製 dashboard_{current_date}.json → latest.json
-      2. 掃描目錄下所有 dashboard_*.json → 只保留最新 22 個
-      3. 寫入 dates.json
+      1. 掃描目錄下所有 dashboard_*.json → 只保留最新 22 個
+      2. 寫入 dates.json
+      3. 複製排序後最新的 dashboard_*.json → latest.json（不因補舊日期而倒退）
     """
-    # --- 1. latest.json ---
-    src = os.path.join(output_dir, f"dashboard_{current_date}.json")
-    if os.path.exists(src):
-        dst = os.path.join(output_dir, "latest.json")
-        try:
-            shutil.copy2(src, dst)
-            logger.info(
-                f"  ✅ latest.json 已更新 ({os.path.getsize(dst):,} bytes)"
-            )
-        except Exception as e:
-            logger.error(f"  ❌ latest.json 寫入失敗: {e}")
-
-    # --- 2. 掃描所有 dashboard_*.json，保留最新 22 個，其餘刪除 ---
+    # --- 1. 掃描所有 dashboard_*.json，保留最新 22 個，其餘刪除 ---
+    to_keep = []
     try:
         pattern = os.path.join(output_dir, "dashboard_*.json")
         dashboard_files = []
@@ -243,6 +232,20 @@ def _write_static_api_files(output_dir: str, current_date: str) -> None:
         )
     except Exception as e:
         logger.error(f"  ❌ dates.json 處理失敗: {e}")
+
+    # --- 2. latest.json（永遠指向排序後最新的 dashboard） ---
+    if to_keep:
+        newest_date, newest_src = to_keep[0]
+        dst = os.path.join(output_dir, "latest.json")
+        try:
+            shutil.copy2(newest_src, dst)
+            logger.info(
+                f"  ✅ latest.json 已更新 → {newest_date} ({os.path.getsize(dst):,} bytes)"
+            )
+        except Exception as e:
+            logger.error(f"  ❌ latest.json 寫入失敗: {e}")
+    else:
+        logger.warning("  ⚠️  無可用的 dashboard_*.json，跳過更新 latest.json")
 
 
 # ==========================================

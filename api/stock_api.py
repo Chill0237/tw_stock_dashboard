@@ -732,17 +732,17 @@ def _update_price_incremental(
     增量更新價格資料（低成本版本）。
 
     策略：
-      1. 將新資料（當日）轉為 record
+      1. 將新資料（當日或補登的舊日期）轉為 record
       2. 若已存在相同 date，跳過
-      3. 從既有 records 最後取出 239 筆 close +
-         新資料的 close → 透過 LOCF 向前填充停牌日後，對最後一筆計算 ma5~ma240
+      3. 依日期找出嚴格早於 new_date 的前置 records，取出最後 239 筆 close +
+         新資料的 close → 透過 LOCF 向前填充停牌日後，對該筆計算 ma5~ma240
       4. 沿用同一組 trailing_closes 經 LOCF 填充後的最後 20 筆 →
          計算 bband_upper/lower（np.std ddof=1，停牌處理與批次 ffill 完全一致）
-      5. 將新 record append 到陣列末端，截斷至 max_len 筆
+      5. 依日期插入正確位置並保持由舊到新排序，截斷至 max_len 筆
 
     關鍵：不重建既有 records 的 MA/BB，歷史 MA/BB 是歷史事實，不會因新資料而改變。
     """
-    if new_df.empty:
+    if new_df is None or new_df.empty:
         return existing_records
 
     # 過濾該股票的當日資料
@@ -754,15 +754,17 @@ def _update_price_incremental(
     latest_row = df_stock.iloc[-1]
     new_date = str(latest_row["date"].strftime("%Y-%m-%d"))
 
-    # 檢查是否已存在
-    existing_dates = {r.get("date") for r in existing_records if "date" in r}
-    if new_date in existing_dates:
-        return existing_records
+    # 確保既有 records 由舊到新排序
+    records = sorted(existing_records, key=lambda r: r.get("date", ""))
 
-    # 從既有 records 取出最後 239 筆的 close（ascending，最末即最新）
-    # 保留 None（停牌日），由 _compute_ma_last_point / _compute_bband_last_point 內部 LOCF 處理
+    # 檢查是否已存在
+    if any(r.get("date") == new_date for r in records):
+        return records
+
+    # 僅取嚴格早於 new_date 的前置 records（最多 239 筆），避免補舊日期時誤用未來收盤價
+    prior_records = [r for r in records if r.get("date", "") < new_date]
     trailing_closes = [
-        r["close"] for r in existing_records[-_MAX_WINDOW_BEFORE:]
+        r.get("close") for r in prior_records[-_MAX_WINDOW_BEFORE:]
     ]
 
     # 加入新 close（可能為 None，由 LOCF 處理）
@@ -787,12 +789,13 @@ def _update_price_incremental(
     for w in MA_WINDOWS:
         new_record[MA_COLUMNS[w]] = mas.get(MA_COLUMNS[w])
 
-    # append + truncate
-    existing_records.append(new_record)
-    if len(existing_records) > max_len:
-        existing_records = existing_records[-max_len:]
+    # 依日期插入正確位置並截斷至 max_len
+    insert_idx = len(prior_records)
+    records.insert(insert_idx, new_record)
+    if len(records) > max_len:
+        records = records[-max_len:]
 
-    return existing_records
+    return records
 
 
 def _update_margin_incremental(
