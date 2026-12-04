@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 _VOLUME_COL = "volume"
 _CLOSE_COL = "close_price"
+_SHARES_PER_LOT = 1000  # 1 張 = 1,000 股（volume 欄位單位為股）
 
 
 def daily_volume_surge(
@@ -107,7 +108,11 @@ def daily_volume_surge(
         prev_vols = group[_VOLUME_COL].iloc[-(lookback_days + 1) : -1]
         avg_prev_vol = prev_vols.mean()
 
-        if pd.isna(avg_prev_vol) or avg_prev_vol <= 0 or avg_prev_vol < min_avg_vol:
+        if (
+            pd.isna(avg_prev_vol)
+            or avg_prev_vol <= 0
+            or avg_prev_vol < min_avg_vol * _SHARES_PER_LOT
+        ):
             continue
 
         surge_ratio = today_vol / avg_prev_vol
@@ -212,7 +217,7 @@ def weekly_volume_ratio(
         ):
             continue
 
-        if last_week_vol < min_avg_vol:
+        if last_week_vol < min_avg_vol * _SHARES_PER_LOT:
             continue
 
         ratio = this_week_vol / last_week_vol

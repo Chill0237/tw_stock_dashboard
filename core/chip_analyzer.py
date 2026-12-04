@@ -35,6 +35,7 @@ _PROP_COL = "prop_buy_sell"
 _TOTAL_INST_COL = "total_inst_buy_sell"
 _VOLUME_COL = "volume"
 _CLOSE_COL = "close_price"
+_SHARES_PER_LOT = 1000  # 1 張 = 1,000 股（volume 與買賣超欄位單位為股）
 
 # identity 對應的買賣超欄位（單位：股）
 _IDENTITY_COLUMN_MAP = {
@@ -256,22 +257,22 @@ def institutional_streak(
         total_vol = 0.0
 
         for _, row in group.iterrows():
-            buy_lots = float(row[target_col])
+            buy_shares = float(row[target_col])
 
-            if pd.isna(buy_lots):
+            if pd.isna(buy_shares):
                 break
 
-            if buy_lots > 0:
+            if buy_shares > 0:
                 streak += 1
-                total_buy += buy_lots
+                total_buy += buy_shares
                 total_vol += float(row[_VOLUME_COL])
             else:
                 break  # 遇到賣超或無動作就中斷
 
         if streak >= min_days:
-            # 檢查 5 日均量
+            # 檢查 5 日均量（volume 單位為股，min_avg_vol 單位為張）
             avg_vol = group[_VOLUME_COL].head(5).mean()
-            if avg_vol >= min_avg_vol:
+            if avg_vol >= min_avg_vol * _SHARES_PER_LOT:
                 intensity = (total_buy / total_vol * 100) if total_vol > 0 else 0.0
                 latest_price = group[_CLOSE_COL].iloc[0]
                 stock_name = (
