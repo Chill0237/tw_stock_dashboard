@@ -75,8 +75,9 @@ def daily_volume_surge(
 
     df = df.copy()
 
-    # 確保數值型別
+    # 確保數值與日期型別
     df[_VOLUME_COL] = pd.to_numeric(df[_VOLUME_COL], errors="coerce").fillna(0)
+    df["date"] = pd.to_datetime(df["date"], errors="coerce")
 
     # 確保存內排序一致 (每支股票由舊到新，最後一筆為最新)
     df = df.sort_values(["stock_id", "date"], ascending=[True, True]).reset_index(
@@ -85,9 +86,13 @@ def daily_volume_surge(
 
     # 過濾權證（在 groupby 計算前移除）
     df = filter_active_equities(df, id_col="stock_id")
+    if df.empty:
+        return pd.DataFrame()
 
     # 找出最新日期
     latest_date = df["date"].max()
+    if pd.isna(latest_date):
+        return pd.DataFrame()
 
     results = []
     grouped = df.groupby("stock_id")
@@ -186,18 +191,30 @@ def weekly_volume_ratio(
 
     df = df.copy()
     df[_VOLUME_COL] = pd.to_numeric(df[_VOLUME_COL], errors="coerce").fillna(0)
+    df["date"] = pd.to_datetime(df["date"], errors="coerce")
     df = df.sort_values(["stock_id", "date"], ascending=[True, True]).reset_index(
         drop=True
     )
 
     # 過濾權證（在 groupby 計算前移除）
     df = filter_active_equities(df, id_col="stock_id")
+    if df.empty:
+        return pd.DataFrame()
+
+    # 找出最新日期
+    latest_date = df["date"].max()
+    if pd.isna(latest_date):
+        return pd.DataFrame()
 
     results = []
     grouped = df.groupby("stock_id")
 
     for stock_id, group in grouped:
         group = group.reset_index(drop=True)
+
+        # 確認最新日期
+        if group["date"].iloc[-1] != latest_date:
+            continue
 
         # 需要至少 10 筆
         if len(group) < 10:

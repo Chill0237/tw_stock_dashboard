@@ -236,9 +236,12 @@ def institutional_streak(
         logger.warning(f"[streak] 缺少必要欄位: {missing}")
         return pd.DataFrame()
 
-    # 確保數值型別
+    df_history = df_history.copy()
+
+    # 確保數值與日期型別
     for col in [target_col, _VOLUME_COL, _CLOSE_COL]:
         df_history[col] = pd.to_numeric(df_history[col], errors="coerce").fillna(0)
+    df_history["date"] = pd.to_datetime(df_history["date"], errors="coerce")
 
     # 確保由新到舊排序 (對每檔股票)
     df_history = df_history.sort_values(
@@ -247,11 +250,22 @@ def institutional_streak(
 
     # 過濾權證（在 groupby 計算前移除）
     df_history = filter_active_equities(df_history, id_col="stock_id")
+    if df_history.empty:
+        return pd.DataFrame()
+
+    # 找出最新日期
+    latest_date = df_history["date"].max()
+    if pd.isna(latest_date):
+        return pd.DataFrame()
 
     results = []
     grouped = df_history.groupby("stock_id")
 
     for stock_id, group in grouped:
+        # 確認最新日期（由新到舊排序，iloc[0] 為最新一筆）
+        if group["date"].iloc[0] != latest_date:
+            continue
+
         streak = 0
         total_buy = 0.0
         total_vol = 0.0
