@@ -135,8 +135,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         // 6. 爆量 (4)
         "surge_daily":   { tab:"tab-momentum", title:"單日爆量倍數",  unit:"倍", valueKey:"surge_ratio",   isBuy:true },
         "surge_weekly":  { tab:"tab-momentum", title:"週量增溫倍數",  unit:"倍", valueKey:"weekly_ratio",  isBuy:true },
-        "streak_trust":  { tab:"tab-momentum", title:"投信連買強度",  unit:"天", valueKey:"streak_days",   isBuy:true },
-        "streak_foreign":{ tab:"tab-momentum", title:"外資連買強度",  unit:"天", valueKey:"streak_days",   isBuy:true },
+        "streak_trust":  { tab:"tab-momentum", title:"投信連買強度",  unit:"%", valueKey:"intensity", subKey:"streak_days", subUnit:"天", isBuy:true },
+        "streak_foreign":{ tab:"tab-momentum", title:"外資連買強度",  unit:"%", valueKey:"intensity", subKey:"streak_days", subUnit:"天", isBuy:true },
         // 7. 大戶增減 (4)
         "chip_large_ratio_buy":  { tab:"tab-large", title:"大戶比例增", unit:"%", valueKey:"大戶比例增幅", isBuy:true },
         "chip_large_ratio_sell": { tab:"tab-large", title:"大戶比例減", unit:"%", valueKey:"大戶比例增幅", isBuy:false },
@@ -445,6 +445,9 @@ document.addEventListener("DOMContentLoaded", async () => {
             const rawValue = item[cfg.valueKey];
 
             const displayVal = formatValue(rawValue, cfg.unit);
+            const subHtml = (cfg.subKey && item[cfg.subKey] != null && item[cfg.subKey] !== "" && !isNaN(item[cfg.subKey]))
+                ? `<span class="font-normal text-slate-400 dark:text-slate-500 mr-1">${Number(item[cfg.subKey]).toLocaleString(undefined, { maximumFractionDigits: 0 })}${cfg.subUnit || ""}</span>`
+                : "";
             const displayPrice = (closePrice != null && !isNaN(closePrice))
                 ? Number(closePrice).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
                 : "--";
@@ -455,7 +458,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                     <span class="text-xs text-slate-800 dark:text-slate-300 ml-1">${stockName}</span>
                 </td>
                 <td class="py-2 text-right font-mono text-slate-800 dark:text-slate-300 text-xs">${displayPrice}</td>
-                <td class="py-2 text-right font-mono font-semibold text-xs ${colorClass}">${displayVal}</td>
+                <td class="py-2 text-right font-mono font-semibold text-xs whitespace-nowrap ${colorClass}">${subHtml}${displayVal}</td>
             `;
             tbody.appendChild(tr);
         });

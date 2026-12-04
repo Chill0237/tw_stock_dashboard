@@ -287,7 +287,7 @@ def institutional_streak(
                         "stock_name": stock_name,
                         "streak_days": streak,
                         "total_buy_volume": int(total_buy),
-                        "intensity": round(intensity, 1),
+                        "intensity": round(intensity, 2),
                         "close_price": round(float(latest_price), 2),
                     }
                 )
