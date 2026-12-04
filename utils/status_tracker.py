@@ -14,11 +14,8 @@ import json
 import logging
 import os
 from datetime import datetime
-from typing import Optional
 
 logger = logging.getLogger(__name__)
-
-STATUS_RETENTION_DAYS = 60
 
 # ──────────────────────────────────────────
 # 路徑解析
@@ -55,31 +52,31 @@ def _get_status_path() -> str:
 # ──────────────────────────────────────────
 
 
-def _read_status_file(path: Optional[str] = None) -> dict:
+def _read_status_file() -> dict:
     """讀取完整的 status.json，若檔案不存在回傳空 dict"""
-    target_path = path if path is not None else _get_status_path()
-    if not os.path.exists(target_path):
+    path = _get_status_path()
+    if not os.path.exists(path):
         return {}
     try:
-        with open(target_path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
     except (json.JSONDecodeError, OSError) as e:
         logger.warning(f"[status] 讀取失敗 ({e})，初始化空結構")
         return {}
 
 
-def _write_status_file(data: dict, path: Optional[str] = None) -> None:
+def _write_status_file(data: dict) -> None:
     """將完整 status dict 原子寫回檔案"""
-    target_path = path if path is not None else _get_status_path()
-    parent_dir = os.path.dirname(target_path)
+    path = _get_status_path()
+    parent_dir = os.path.dirname(path)
     os.makedirs(parent_dir, exist_ok=True)
-    tmp_path = os.path.join(parent_dir, f".{os.path.basename(target_path)}.{os.getpid()}.tmp")
+    tmp_path = os.path.join(parent_dir, f".{os.path.basename(path)}.{os.getpid()}.tmp")
     try:
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp_path, target_path)
+        os.replace(tmp_path, path)
     except Exception:
         if os.path.exists(tmp_path):
             try:
@@ -174,48 +171,3 @@ def get_all_status() -> dict:
     if not data:
         return {"updated_at": "", "dates": {}}
     return data
-
-
-def cleanup_old_status(
-    keep_days: int = STATUS_RETENTION_DAYS,
-    dry_run: bool = False,
-    status_path: Optional[str] = None,
-) -> list[str]:
-    """
-    清理 status.json 中過舊的日期紀錄，保留最新 keep_days 個交易日（保守實作）。
-
-    僅處理嚴格 8 碼 YYYYMMDD 格式的 key，不觸及其他欄位。
-    """
-    if keep_days <= 0:
-        raise ValueError(f"keep_days 必須大於 0，收到 {keep_days}")
-
-    target_path = status_path if status_path is not None else _get_status_path()
-    if not os.path.exists(target_path):
-        return []
-
-    data = _read_status_file(target_path)
-    dates = data.get("dates")
-    if not isinstance(dates, dict):
-        return []
-
-    date_keys = sorted(
-        k for k in dates.keys()
-        if isinstance(k, str) and len(k) == 8 and k.isdigit()
-    )
-    if len(date_keys) <= keep_days:
-        return []
-
-    to_remove = date_keys[:-keep_days]
-    if dry_run:
-        logger.info(
-            f"[status][dry-run] 將清理 {len(to_remove)} 筆舊紀錄，保留最新 {keep_days} 筆"
-        )
-        return to_remove
-
-    for k in to_remove:
-        dates.pop(k, None)
-
-    data["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    _write_status_file(data, target_path)
-    logger.info(f"[status] 🗑️  已清理 {len(to_remove)} 筆過期狀態紀錄（保留 {keep_days} 筆）")
-    return to_remove
