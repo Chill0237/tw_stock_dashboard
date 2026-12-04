@@ -138,15 +138,15 @@ document.addEventListener("DOMContentLoaded", async () => {
         "streak_trust":  { tab:"tab-momentum", title:"投信連買強度",  unit:"%", valueKey:"intensity", subKey:"streak_days", subUnit:"天", isBuy:true },
         "streak_foreign":{ tab:"tab-momentum", title:"外資連買強度",  unit:"%", valueKey:"intensity", subKey:"streak_days", subUnit:"天", isBuy:true },
         // 7. 大戶增減 (4)
-        "chip_large_ratio_buy":  { tab:"tab-large", title:"大戶比例增", unit:"%", valueKey:"大戶比例增幅", isBuy:true },
-        "chip_large_ratio_sell": { tab:"tab-large", title:"大戶比例減", unit:"%", valueKey:"大戶比例增幅", isBuy:false },
-        "chip_large_count_buy":  { tab:"tab-large", title:"大戶人數增", unit:"人", valueKey:"大戶人數增幅", isBuy:true },
-        "chip_large_count_sell": { tab:"tab-large", title:"大戶人數減", unit:"人", valueKey:"大戶人數增幅", isBuy:false },
+        "chip_large_ratio_buy":  { tab:"tab-large", title:"大戶比例增", unit:"%", valueKey:"ratio_change", legacyValueKey:"大戶比例增幅", isBuy:true },
+        "chip_large_ratio_sell": { tab:"tab-large", title:"大戶比例減", unit:"%", valueKey:"ratio_change", legacyValueKey:"大戶比例增幅", isBuy:false },
+        "chip_large_count_buy":  { tab:"tab-large", title:"大戶人數增", unit:"人", valueKey:"count_change", legacyValueKey:"大戶人數增幅", isBuy:true },
+        "chip_large_count_sell": { tab:"tab-large", title:"大戶人數減", unit:"人", valueKey:"count_change", legacyValueKey:"大戶人數增幅", isBuy:false },
         // 7b. 大戶(400)增減 (4) — 400 張以上
-        "chip_large400_ratio_buy":  { tab:"tab-large400", title:"大戶比例增", unit:"%", valueKey:"大戶比例增幅", isBuy:true },
-        "chip_large400_ratio_sell": { tab:"tab-large400", title:"大戶比例減", unit:"%", valueKey:"大戶比例增幅", isBuy:false },
-        "chip_large400_count_buy":  { tab:"tab-large400", title:"大戶人數增", unit:"人", valueKey:"大戶人數增幅", isBuy:true },
-        "chip_large400_count_sell": { tab:"tab-large400", title:"大戶人數減", unit:"人", valueKey:"大戶人數增幅", isBuy:false },
+        "chip_large400_ratio_buy":  { tab:"tab-large400", title:"大戶比例增", unit:"%", valueKey:"ratio_change", legacyValueKey:"大戶比例增幅", isBuy:true },
+        "chip_large400_ratio_sell": { tab:"tab-large400", title:"大戶比例減", unit:"%", valueKey:"ratio_change", legacyValueKey:"大戶比例增幅", isBuy:false },
+        "chip_large400_count_buy":  { tab:"tab-large400", title:"大戶人數增", unit:"人", valueKey:"count_change", legacyValueKey:"大戶人數增幅", isBuy:true },
+        "chip_large400_count_sell": { tab:"tab-large400", title:"大戶人數減", unit:"人", valueKey:"count_change", legacyValueKey:"大戶人數增幅", isBuy:false },
     };
 
     // ──────────────────────────────────────────
@@ -442,7 +442,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             const stockId = item.stock_id || "";
             const stockName = item.stock_name || "";
             const closePrice = item.close_price;
-            const rawValue = item[cfg.valueKey];
+            const rawValue = item[cfg.valueKey] ?? (cfg.legacyValueKey ? item[cfg.legacyValueKey] : undefined);
 
             const displayVal = formatValue(rawValue, cfg.unit);
             const subHtml = (cfg.subKey && item[cfg.subKey] != null && item[cfg.subKey] !== "" && !isNaN(item[cfg.subKey]))

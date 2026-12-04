@@ -551,8 +551,8 @@ def fetch_tdcc_distribution() -> Optional[pd.DataFrame]:
     抓取 TDCC 集保戶股權分散表最新快照 (id=1-5)。
 
     不回傳錯誤，失敗時回傳 None。
-    回傳的 DataFrame 包含以下 6 個標準欄位：
-        - 日期          (從原始 '資料日期' 重新命名)
+    回傳的 DataFrame 保留原始中文欄位：
+        - 資料日期
         - 證券代號
         - 持股分級
         - 人數
@@ -562,7 +562,8 @@ def fetch_tdcc_distribution() -> Optional[pd.DataFrame]:
     Notes
     -----
     - **無 `date_str` 參數**：永遠取 API 上的最新快照。
-    - **不做日期過濾**：由呼叫方依 `日期` 欄位自行判斷是否需要寫入。
+    - **純 Crawler 職責**：以 `dtype=str` 讀取保留前導零（如 `"0050"`、`"000218"`），
+      僅去除欄位名稱首尾空白與 UTF-8 BOM，不做業務改名與轉型，交由 `transform.py` 標準化。
     - 採用 V2 既有的 `_fetch_csv_text()` 進行重試 + User-Agent 輪換。
     """
     label = "TDCC集保"
@@ -572,31 +573,15 @@ def fetch_tdcc_distribution() -> Optional[pd.DataFrame]:
         if csv_text is None:
             return None
 
-        df = pd.read_csv(StringIO(csv_text))
+        df = pd.read_csv(StringIO(csv_text), dtype=str)
+        df = df.rename(columns=lambda col: str(col).strip().lstrip("\ufeff").strip())
 
-        # 精準欄位重新命名：僅將 '資料日期' → '日期'
-        rename_map = {}
-        for col in df.columns:
-            col_clean = col.strip()
-            if col_clean == "資料日期":
-                rename_map[col] = "日期"
-
-        if rename_map:
-            df = df.rename(columns=rename_map)
-
-        # 確保只保留 6 個標準欄位
-        expected_cols = ["日期", "證券代號", "持股分級", "人數", "股數", "占集保庫存數比例%"]
-        available_cols = [c for c in expected_cols if c in df.columns]
-        df = df[available_cols]
-
-        # 日期欄位統一為 YYYYMMDD 字串格式
-        df["日期"] = df["日期"].astype(str).str.strip()
-
-        # 證券代號去除首尾空白（TDCC 原始 CSV 的證券代號帶有尾端空白）
-        if "證券代號" in df.columns:
-            df["證券代號"] = df["證券代號"].str.strip()
-
-        logger.info(f"[{label}] 成功抓取: {len(df)} 筆, 日期={df['日期'].iloc[0] if not df.empty else 'N/A'}")
+        date_val = (
+            str(df["資料日期"].iloc[0]).strip()
+            if not df.empty and "資料日期" in df.columns
+            else "N/A"
+        )
+        logger.info(f"[{label}] 成功抓取: {len(df)} 筆, 資料日期={date_val}")
         return df
 
     except Exception as e:

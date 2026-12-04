@@ -292,6 +292,7 @@ def _phase1_crawl(target_date: str) -> bool:
                 logger.info(f"  [Phase1] 下載 TDCC 集保完整資料 ({tdcc_date})...")
                 df_tdcc = fetch_tdcc_distribution()
                 if df_tdcc is not None and not df_tdcc.empty:
+                    df_tdcc = standardize_dataframe(df_tdcc)
                     save_dataframe(df_tdcc, "weekly_tdcc", tdcc_date)
                     logger.info(f"  ✅ 集保資料已儲存 ({len(df_tdcc)} 列, 日期={tdcc_date})")
 

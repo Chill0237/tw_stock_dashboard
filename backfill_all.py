@@ -126,7 +126,8 @@ def main() -> None:
     try:
         df_tdcc = fetch_tdcc_distribution()
         if df_tdcc is not None and not df_tdcc.empty:
-            tdcc_date = str(df_tdcc["日期"].iloc[0]).strip()
+            df_tdcc = standardize_dataframe(df_tdcc)
+            tdcc_date = df_tdcc["date"].iloc[0].strftime("%Y%m%d")
             existing = load_dataframe("weekly_tdcc", tdcc_date)
             if existing.empty:
                 save_dataframe(df_tdcc, "weekly_tdcc", tdcc_date)

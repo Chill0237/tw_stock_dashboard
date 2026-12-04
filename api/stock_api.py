@@ -64,6 +64,7 @@ import pandas as pd
 
 from quant_system_v2.config.settings import DATA_DIR
 from quant_system_v2.database.storage import load_dataframe, _get_table_dir
+from quant_system_v2.database.transform import normalize_tdcc_dataframe
 from quant_system_v2.utils.filters import (
     SecurityCategory,
     filter_by_type,
@@ -235,32 +236,46 @@ def _tdcc_to_records(df: pd.DataFrame) -> list[dict]:
     """
     將集保 DataFrame 轉為 JSON records（由舊到新）。
 
-    每個 record 包含 date 與 levels（持股分級金字塔陣列，15 級）。
+    每個 record 包含 date（YYYYMMDD 字串）與 levels（持股分級金字塔陣列，15 級）。
     每級包含 code (數值代碼 1-15)、level (中文名稱)、count (人數, int)、ratio (比例%)。
     code 16 官方留空、code 17 為總和，均不輸出。
     """
-    if df.empty or "日期" not in df.columns:
+    if df is None or df.empty:
         return []
 
-    # 以日期分組
-    grouped = df.groupby("日期")
+    df = normalize_tdcc_dataframe(df)
+    if df.empty or "date" not in df.columns:
+        return []
+
+    df = df[df["date"].notna()].sort_values("date")
+    if df.empty:
+        return []
+
+    # 以日期分組（由舊到新）
+    grouped = df.groupby("date", sort=True)
     records = []
 
-    for date_str, group in grouped:
+    for date_val, group in grouped:
         levels = []
         # 建立 code → {level, count, ratio} 對照
         level_data_map = {}
         for _, row in group.iterrows():
-            raw_code = str(row.get("持股分級", "")).strip()
-            if not raw_code:
+            raw_code = row.get("holder_level")
+            if raw_code is None or pd.isna(raw_code):
                 continue
-            mapped_level = _TDCC_NUMERIC_LEVEL_MAP.get(raw_code)
+            raw_str = str(raw_code).strip()
+            if not raw_str:
+                continue
+            try:
+                code_int = int(float(raw_str))
+            except (ValueError, TypeError):
+                continue
+            mapped_level = _TDCC_NUMERIC_LEVEL_MAP.get(str(code_int))
             if not mapped_level:
-                # 不在對照表中（例如 code 17 合計），跳過
+                # 不在對照表中（例如 code 16 留空、code 17 合計），跳過
                 continue
-            count_val = int(_safe_float(row.get("人數", 0)) or 0)
-            ratio_val = _safe_float(row.get("占集保庫存數比例%"))
-            code_int = int(raw_code)
+            count_val = int(_safe_float(row.get("holder_count", 0)) or 0)
+            ratio_val = _safe_float(row.get("holding_pct"))
             level_data_map[code_int] = {
                 "level": mapped_level,
                 "count": count_val,
@@ -277,8 +292,13 @@ def _tdcc_to_records(df: pd.DataFrame) -> list[dict]:
                 "ratio": data["ratio"],
             })
 
+        date_str = (
+            pd.Timestamp(date_val).strftime("%Y%m%d")
+            if isinstance(date_val, pd.Timestamp) or hasattr(date_val, "strftime")
+            else str(date_val).replace("-", "")[:8]
+        )
         records.append({
-            "date": str(date_str).replace("-", ""),
+            "date": date_str,
             "levels": levels,
         })
 
@@ -496,10 +516,12 @@ def generate_all() -> int:
     logger.info("[載入] 法人籌碼歷史 (30 日)...")
     df_chip_all = _load_chip_history_all(chip_dir, CHIP_MAX_RECORDS)
 
-    # 4. 載入集保歷史（6 期）
+    # 4. 載入集保歷史（9 期）
     tdcc_dir = os.path.join(data_dir, "weekly_tdcc")
-    logger.info("[載入] 集保歷史 (6 期)...")
-    df_tdcc_all = _load_tdcc_history_all(tdcc_dir, TDCC_MAX_RECORDS)
+    logger.info(f"[載入] 集保歷史 ({TDCC_MAX_RECORDS} 期)...")
+    df_tdcc_all = normalize_tdcc_dataframe(
+        _load_tdcc_history_all(tdcc_dir, TDCC_MAX_RECORDS)
+    )
 
     # 5. 過濾非現貨商品（ETF/權證/REITs/ETN）
     logger.info(f"[過濾] 排除非現貨商品...")
@@ -553,10 +575,10 @@ def generate_all() -> int:
 
         # 7d. 集保
         tdcc_records = []
-        if not df_tdcc_all.empty and "證券代號" in df_tdcc_all.columns:
-            df_stock_tdcc = df_tdcc_all[df_tdcc_all["證券代號"] == stock_id].copy()
+        if not df_tdcc_all.empty and "stock_id" in df_tdcc_all.columns:
+            df_stock_tdcc = df_tdcc_all[df_tdcc_all["stock_id"] == stock_id].copy()
             if not df_stock_tdcc.empty:
-                df_stock_tdcc = df_stock_tdcc.sort_values("日期")
+                df_stock_tdcc = df_stock_tdcc.sort_values("date")
                 tdcc_records = _tdcc_to_records(df_stock_tdcc)
 
         # 7e. 組裝 JSON
@@ -918,10 +940,12 @@ def _update_tdcc_incremental(
         fpath = os.path.join(tdcc_dir, fname)
         try:
             df = pd.read_parquet(fpath, engine="pyarrow")
-            if not df.empty and "證券代號" in df.columns:
-                df_stock = df[df["證券代號"] == stock_id]
-                if not df_stock.empty:
-                    dfs.append(df_stock)
+            if not df.empty:
+                df = normalize_tdcc_dataframe(df)
+                if "stock_id" in df.columns:
+                    df_stock = df[df["stock_id"] == stock_id]
+                    if not df_stock.empty:
+                        dfs.append(df_stock)
         except Exception:
             continue
 
@@ -929,7 +953,7 @@ def _update_tdcc_incremental(
         return existing_records
 
     combined = pd.concat(dfs, ignore_index=True)
-    combined = combined.sort_values("日期")
+    combined = combined.sort_values("date")
 
     new_records = _tdcc_to_records(combined)
 

@@ -81,12 +81,14 @@ COLUMN_MAP = {
     "三大法人買賣超(張)": "total_inst_buy_sell",
 
     # 集保 / 籌碼
+    "資料日期": "date",
     "集保股數": "total_shares",
     "集保張數": "total_units",
     "持股分級": "holder_level",
     "人數": "holder_count",
     "股數": "shares_held",
     "佔集保比例(%)": "holding_pct",
+    "占集保庫存數比例%": "holding_pct",
 
     # 處置股
     "處置日期": "punish_date",

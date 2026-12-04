@@ -35,6 +35,7 @@ import pandas as pd
 
 from quant_system_v2.config.settings import DEFAULT_TOP_N, DEFAULT_TOP_N_TDCC
 from quant_system_v2.database.storage import load_dataframe, load_recent_dataframes, load_dataframes_up_to
+from quant_system_v2.database.transform import normalize_tdcc_dataframe
 from quant_system_v2.core.chip_analyzer import (
     institutional_buysell_period_rank,
     institutional_buysell_summary,
@@ -310,6 +311,7 @@ def export_dashboard_json(
         df_tdcc_history = load_dataframes_up_to("weekly_tdcc", max_dt_str, 10)
     else:
         df_tdcc_history = load_recent_dataframes("weekly_tdcc", 10)
+    df_tdcc_history = normalize_tdcc_dataframe(df_tdcc_history)
 
     # ── 全量過濾非現貨商品（影響所有指標：法人買賣超、融資券、連買、爆量、大戶）──
     # 在所有 DataFrame 交給 Core 運算前排除 ETF / 權證 / REITs / ETN，
@@ -336,11 +338,11 @@ def export_dashboard_json(
                 id_col="stock_id",
                 inplace=True,
             )
-    if df_tdcc_history is not None and not df_tdcc_history.empty and "證券代號" in df_tdcc_history.columns:
+    if df_tdcc_history is not None and not df_tdcc_history.empty and "stock_id" in df_tdcc_history.columns:
         filter_by_type(
             df_tdcc_history,
             exclude=_EXCLUDED_NON_EQUITY,
-            id_col="證券代號",
+            id_col="stock_id",
             inplace=True,
         )
 
@@ -348,10 +350,10 @@ def export_dashboard_json(
     merged_history = _build_merged_history(df_chip_history, df_price_history)
 
     # ── 建立 stock_id → stock_name 對照表（用於後續補欄位）──
-    # 從多來源逐步補全：daily_price > daily_chip > daily_margin > weekly_tdcc
+    # 從多來源逐步補全：daily_price > daily_chip > daily_margin
     stock_name_map: dict[str, str] = {}
     for src_df in [
-        df_price_single, df_chip_single, df_margin_single, df_tdcc_history
+        df_price_single, df_chip_single, df_margin_single
     ]:
         if src_df is not None and not src_df.empty and "stock_name" in src_df.columns:
             stock_name_map.update(
@@ -367,11 +369,11 @@ def export_dashboard_json(
 
     # ── 取得集保資料最新日期（用於大戶指標的 data_date）──
     latest_tdcc_date = d
-    if df_tdcc_history is not None and not df_tdcc_history.empty:
+    if df_tdcc_history is not None and not df_tdcc_history.empty and "date" in df_tdcc_history.columns:
         try:
-            unique_dates = sorted(df_tdcc_history["日期"].astype(str).unique())
-            if unique_dates:
-                latest_tdcc_date = unique_dates[-1]
+            max_tdcc_dt = df_tdcc_history["date"].dropna().max()
+            if pd.notna(max_tdcc_dt):
+                latest_tdcc_date = pd.Timestamp(max_tdcc_dt).strftime("%Y%m%d")
         except Exception:
             pass
 
@@ -600,38 +602,38 @@ def _dispatch_large_rankings(
 
     Args:
         rankings: 待寫入的 rankings dict
-        df_large: large_shareholder_rank 的輸出（含大戶比例增幅/人數增幅欄位）
+        df_large: large_shareholder_rank 的輸出（含 ratio_change / count_change 欄位）
         prefix: rankings key 前綴（如 "chip_large"=1000張、"chip_large400"=400張以上）
     """
     # E1. 大戶比例增幅買 / 賣
-    df_ratio_buy = df_large[df_large["大戶比例增幅"] > 0].copy()
+    df_ratio_buy = df_large[df_large["ratio_change"] > 0].copy()
     df_ratio_buy = df_ratio_buy.sort_values(
-        "大戶比例增幅", ascending=False
+        "ratio_change", ascending=False
     ).head(DEFAULT_TOP_N_TDCC)
     rankings[f"{prefix}_ratio_buy"] = _df_to_safe_list(df_ratio_buy)
 
-    df_ratio_sell = df_large[df_large["大戶比例增幅"] < 0].copy()
-    df_ratio_sell["大戶比例增幅"] = df_ratio_sell[
-        "大戶比例增幅"
+    df_ratio_sell = df_large[df_large["ratio_change"] < 0].copy()
+    df_ratio_sell["ratio_change"] = df_ratio_sell[
+        "ratio_change"
     ].abs()
     df_ratio_sell = df_ratio_sell.sort_values(
-        "大戶比例增幅", ascending=False
+        "ratio_change", ascending=False
     ).head(DEFAULT_TOP_N_TDCC)
     rankings[f"{prefix}_ratio_sell"] = _df_to_safe_list(df_ratio_sell)
 
     # E2. 大戶人數增幅增加 / 減少
-    df_count_buy = df_large[df_large["大戶人數增幅"] > 0].copy()
+    df_count_buy = df_large[df_large["count_change"] > 0].copy()
     df_count_buy = df_count_buy.sort_values(
-        "大戶人數增幅", ascending=False
+        "count_change", ascending=False
     ).head(DEFAULT_TOP_N_TDCC)
     rankings[f"{prefix}_count_buy"] = _df_to_safe_list(df_count_buy)
 
-    df_count_sell = df_large[df_large["大戶人數增幅"] < 0].copy()
-    df_count_sell["大戶人數增幅"] = df_count_sell[
-        "大戶人數增幅"
+    df_count_sell = df_large[df_large["count_change"] < 0].copy()
+    df_count_sell["count_change"] = df_count_sell[
+        "count_change"
     ].abs()
     df_count_sell = df_count_sell.sort_values(
-        "大戶人數增幅", ascending=False
+        "count_change", ascending=False
     ).head(DEFAULT_TOP_N_TDCC)
     rankings[f"{prefix}_count_sell"] = _df_to_safe_list(df_count_sell)
 
