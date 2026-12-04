@@ -69,6 +69,12 @@ window.StockModal = (() => {
     },
   };
 
+  function esc(str) {
+    if (typeof window.escapeHtml === 'function') return window.escapeHtml(str);
+    if (str == null) return '';
+    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
   function isDarkMode() {
     return document.documentElement.classList.contains('dark');
   }
@@ -255,7 +261,8 @@ window.StockModal = (() => {
     let html = '';
     for (const name of listNames) {
       const checked = sid ? await store.isInList(name, sid) : false;
-      html += `<label class="flex items-center gap-2 px-3 py-1.5 text-xs text-gray-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"><input type="checkbox" class="watchlist-cb w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 text-emerald-600 dark:text-emerald-500 focus:ring-emerald-500" data-list="${name}" ${checked ? 'checked' : ''}> ${name}</label>`;
+      const safeName = esc(name);
+      html += `<label class="flex items-center gap-2 px-3 py-1.5 text-xs text-gray-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"><input type="checkbox" class="watchlist-cb w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 text-emerald-600 dark:text-emerald-500 focus:ring-emerald-500" data-list="${safeName}" ${checked ? 'checked' : ''}> ${safeName}</label>`;
     }
     html += `<button id="watchlist-new-btn" class="flex items-center gap-2 w-full text-left text-xs text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200 border-t border-slate-200 dark:border-slate-700 mt-1 pt-1.5 pb-1 px-3 hover:bg-slate-100 dark:hover:bg-slate-800"><span class="inline-flex items-center justify-center w-3.5 h-3.5"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></span>新建清單</button>`;
     dd.innerHTML = html;
@@ -595,11 +602,11 @@ window.StockModal = (() => {
     const main = document.querySelector('main');
     if (!main) return;
     main.addEventListener('click', e => {
-      let t = e.target;
-      while (t && t.tagName !== 'TR') { if (t.tagName === 'TH' || t.tagName === 'THEAD') return; t = t.parentElement; }
-      if (!t || t.tagName !== 'TR') return;
-      const el = t.querySelector('td:first-child .text-2xs');
-      if (el) openStockModal(el.textContent.trim());
+      if (e.target.closest('th, thead')) return;
+      const tr = e.target.closest('tr[data-stock-id]');
+      if (tr && tr.dataset.stockId) {
+        openStockModal(tr.dataset.stockId.trim());
+      }
     });
   }
 
@@ -608,7 +615,7 @@ window.StockModal = (() => {
     currentStockId = stockId;
     currentStockData = null;
     els.overlay.classList.remove('hidden');
-    els.headerInfo.innerHTML = `<span class="text-lg font-bold text-gray-900 dark:text-slate-100">${stockId}</span><span class="text-gray-400 dark:text-slate-600 text-xs ml-2">載入中...</span>`;
+    els.headerInfo.innerHTML = `<span class="text-lg font-bold text-gray-900 dark:text-slate-100">${esc(stockId)}</span><span class="text-gray-400 dark:text-slate-600 text-xs ml-2">載入中...</span>`;
     els.btnCmoney.classList.add('hidden');
     els.btnGoogle.classList.add('hidden');
     closeWatchlistDropdown();
@@ -633,7 +640,7 @@ window.StockModal = (() => {
       await updateWatchlistButton();
     } catch (e) {
       console.error('[StockModal]', e);
-      els.headerInfo.innerHTML = `<span class="text-lg font-bold text-rose-600 dark:text-rose-500">${stockId}</span><span class="text-rose-700 dark:text-rose-500 text-xs ml-2">載入失敗</span>`;
+      els.headerInfo.innerHTML = `<span class="text-lg font-bold text-rose-600 dark:text-rose-500">${esc(stockId)}</span><span class="text-rose-700 dark:text-rose-500 text-xs ml-2">載入失敗</span>`;
       els.subchartContainer.innerHTML = '<div class="absolute inset-0 flex items-center justify-center text-rose-700 dark:text-rose-500 text-xs">載入失敗</div>';
       els.btnCmoney.classList.remove('hidden');
       els.btnGoogle.classList.remove('hidden');
@@ -669,8 +676,8 @@ window.StockModal = (() => {
     const arr = data.price || [];
     const name = data.stock_name || '';
     const industry = data.industry || '';
-    const industryBadge = industry ? `<span class="text-2xs text-gray-700 dark:text-slate-200 ml-2">${industry}</span>` : '';
-    if (!arr.length) { els.headerInfo.innerHTML = `<span class="text-lg font-bold text-gray-900 dark:text-slate-100">${currentStockId}</span><span class="text-sm text-gray-500 dark:text-slate-400 ml-2">${name}${industryBadge}</span><span class="text-gray-400 dark:text-slate-600 text-xs ml-4">暫無價量資料</span>`; els.btnCmoney.classList.remove('hidden'); els.btnGoogle.classList.remove('hidden'); return; }
+    const industryBadge = industry ? `<span class="text-[11px] text-gray-700 dark:text-slate-200 ml-2">${esc(industry)}</span>` : '';
+    if (!arr.length) { els.headerInfo.innerHTML = `<span class="text-lg font-bold text-gray-900 dark:text-slate-100">${esc(currentStockId)}</span><span class="text-sm text-gray-500 dark:text-slate-400 ml-2">${esc(name)}${industryBadge}</span><span class="text-gray-400 dark:text-slate-600 text-xs ml-4">暫無價量資料</span>`; els.btnCmoney.classList.remove('hidden'); els.btnGoogle.classList.remove('hidden'); return; }
     const last = arr[arr.length - 1], prev = arr.length >= 2 ? arr[arr.length - 2] : null;
     const close = last.close;
     let ch = null, chPct = null;
@@ -678,7 +685,7 @@ window.StockModal = (() => {
     const cc = ch > 0 ? 'text-rose-600 dark:text-rose-500' : ch < 0 ? 'text-emerald-600 dark:text-emerald-500' : 'text-gray-500 dark:text-slate-400';
     const ar = ch > 0 ? '▲' : ch < 0 ? '▼' : '—';
     const disp = close != null ? close.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '--';
-    els.headerInfo.innerHTML = `<span class="text-lg font-bold text-gray-900 dark:text-slate-100">${currentStockId}</span><span class="text-sm text-gray-500 dark:text-slate-400 ml-2">${name}${industryBadge}</span><span class="text-lg font-mono font-bold text-gray-900 dark:text-slate-100 ml-4">${disp}</span>${ch != null ? `<span class="text-sm font-mono font-semibold ${cc} ml-2">${ar} ${ch >= 0 ? '+' : ''}${ch.toFixed(2)} (${chPct >= 0 ? '+' : ''}${chPct.toFixed(2)}%)</span>` : ''}`;
+    els.headerInfo.innerHTML = `<span class="text-lg font-bold text-gray-900 dark:text-slate-100">${esc(currentStockId)}</span><span class="text-sm text-gray-500 dark:text-slate-400 ml-2">${esc(name)}${industryBadge}</span><span class="text-lg font-mono font-bold text-gray-900 dark:text-slate-100 ml-4">${disp}</span>${ch != null ? `<span class="text-sm font-mono font-semibold ${cc} ml-2">${ar} ${ch >= 0 ? '+' : ''}${ch.toFixed(2)} (${chPct >= 0 ? '+' : ''}${chPct.toFixed(2)}%)</span>` : ''}`;
     els.btnCmoney.classList.remove('hidden');
     els.btnGoogle.classList.remove('hidden');
   }

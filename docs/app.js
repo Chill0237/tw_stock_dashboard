@@ -1,4 +1,17 @@
 // ──────────────────────────────────────────
+// 共用 HTML 跳脫工具
+// ──────────────────────────────────────────
+window.escapeHtml = function escapeHtml(str) {
+    if (str == null) return "";
+    return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+};
+
+// ──────────────────────────────────────────
 // 共用股票索引單例載入（避免多個模組重複 fetch index.json）
 // ──────────────────────────────────────────
 let _sharedStockIndexPromise = null;
@@ -238,7 +251,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                             </tr>
                         </thead>
                         <tbody id="body-${key}" class="divide-y divide-slate-100 dark:divide-slate-800">
-                            <tr><td colspan="3" class="text-center py-3 text-slate-700 dark:text-slate-400 text-2xs">loading</td></tr>
+                            <tr><td colspan="3" class="text-center py-3 text-slate-700 dark:text-slate-400 text-[11px]">loading</td></tr>
                         </tbody>
                     </table>
                 </div>`;
@@ -441,7 +454,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             renderStatusBar("", null);
             Object.keys(METRIC_CONFIGS).forEach(key => {
                 const tbody = document.getElementById(`body-${key}`);
-                if (tbody) tbody.innerHTML = `<tr><td colspan="3" class="text-center py-3 text-rose-600 dark:text-rose-400 text-2xs">error</td></tr>`;
+                if (tbody) tbody.innerHTML = `<tr><td colspan="3" class="text-center py-3 text-rose-600 dark:text-rose-400 text-[11px]">error</td></tr>`;
             });
         }
     }
@@ -455,7 +468,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         tbody.innerHTML = "";
 
         if (!data || data.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="3" class="text-center py-3 text-slate-700 dark:text-slate-400 text-2xs">no signal</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="3" class="text-center py-3 text-slate-700 dark:text-slate-400 text-[11px]">no signal</td></tr>`;
             return;
         }
 
@@ -464,10 +477,11 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         data.forEach(item => {
             const tr = document.createElement("tr");
-            tr.className = "hover:bg-slate-100 dark:hover:bg-slate-800";
+            tr.className = "hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer";
 
             const stockId = item.stock_id || "";
             const stockName = item.stock_name || "";
+            tr.dataset.stockId = stockId;
             const closePrice = item.close_price;
             const rawValue = item[cfg.valueKey] ?? (cfg.legacyValueKey ? item[cfg.legacyValueKey] : undefined);
 
@@ -481,8 +495,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
             tr.innerHTML = `
                 <td class="py-2 pr-1 truncate">
-                    <span class="text-2xs text-slate-800 dark:text-slate-300">${stockId}</span>
-                    <span class="text-xs text-slate-800 dark:text-slate-300 ml-1">${stockName}</span>
+                    <span class="text-[11px] text-slate-800 dark:text-slate-300">${window.escapeHtml(stockId)}</span>
+                    <span class="text-xs text-slate-800 dark:text-slate-300 ml-1">${window.escapeHtml(stockName)}</span>
                 </td>
                 <td class="py-2 text-right font-mono text-slate-800 dark:text-slate-300 text-xs">${displayPrice}</td>
                 <td class="py-2 text-right font-mono font-semibold text-xs whitespace-nowrap ${colorClass}">${subHtml}${displayVal}</td>
@@ -527,7 +541,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     function renderStatusBar(dataDate, dataStatus) {
         if (!statusBar) return;
         if (!dataDate || !dataStatus) {
-            statusBar.innerHTML = `<span class="text-3xs text-slate-700 dark:text-slate-400">狀態載入中...</span>`;
+            statusBar.innerHTML = `<span class="text-[11px] text-slate-700 dark:text-slate-400">狀態載入中...</span>`;
             return;
         }
 
@@ -559,7 +573,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         });
 
         statusBar.innerHTML = `
-            <span class="text-slate-700 dark:text-slate-400 text-3xs mr-1">${dataDate.slice(0,4)}-${dataDate.slice(4,6)}-${dataDate.slice(6,8)}</span>
+            <span class="text-slate-700 dark:text-slate-400 text-[11px] mr-1">${dataDate.slice(0,4)}-${dataDate.slice(4,6)}-${dataDate.slice(6,8)}</span>
             ${dots.join('<span class="text-slate-300 dark:text-slate-700 mx-0.5">|</span>')}
         `;
     }
@@ -688,8 +702,8 @@ document.addEventListener("DOMContentLoaded", async () => {
             // active 標記：仿 stock-modal 的 span.watchlist-count 位置，放一個勾選圖示
             row.innerHTML = `
                 <span class="w-3.5 h-3.5 flex items-center justify-center text-xs ${isActive ? "text-emerald-600 dark:text-emerald-500" : "text-transparent"}">✓</span>
-                <span class="flex-1 truncate">${name}</span>
-                <span class="text-slate-700 dark:text-slate-400 text-2xs">${count}</span>
+                <span class="flex-1 truncate">${window.escapeHtml(name)}</span>
+                <span class="text-slate-700 dark:text-slate-400 text-[11px]">${count}</span>
             `;
             panel.appendChild(row);
         });
@@ -705,7 +719,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         const ws = window.WatchlistStore;
         if (!ws) {
-            tbody.innerHTML = `<tr><td colspan="6" class="text-center py-3 text-slate-700 dark:text-slate-400 text-2xs">WatchlistStore 未載入</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="6" class="text-center py-3 text-slate-700 dark:text-slate-400 text-[11px]">WatchlistStore 未載入</td></tr>`;
             return;
         }
 
@@ -721,7 +735,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         const ids = await ws.getActiveIds();
         if (!ids.length) {
-            tbody.innerHTML = `<tr><td colspan="6" class="text-center py-3 text-slate-700 dark:text-slate-400 text-2xs">尚無自選股</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="6" class="text-center py-3 text-slate-700 dark:text-slate-400 text-[11px]">尚無自選股</td></tr>`;
             return;
         }
 
@@ -732,7 +746,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 if (!res.ok) throw new Error("fetch failed");
                 _snapshotCache = await res.json();
             } catch (e) {
-                tbody.innerHTML = `<tr><td colspan="6" class="text-center py-3 text-rose-600 dark:text-rose-400 text-2xs">snapshot 載入失敗</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="6" class="text-center py-3 text-rose-600 dark:text-rose-400 text-[11px]">snapshot 載入失敗</td></tr>`;
                 return;
             }
         }
@@ -785,7 +799,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     function renderWatchlistTable(tbody, rows) {
         tbody.innerHTML = "";
         if (!rows.length) {
-            tbody.innerHTML = `<tr><td colspan="6" class="text-center py-3 text-slate-700 dark:text-slate-400 text-2xs">無符合資料</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="6" class="text-center py-3 text-slate-700 dark:text-slate-400 text-[11px]">無符合資料</td></tr>`;
             return;
         }
         rows.forEach(r => {
@@ -809,18 +823,13 @@ document.addEventListener("DOMContentLoaded", async () => {
             tr.className = "hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer";
             tr.dataset.stockId = r.stock_id;
             tr.innerHTML = `
-                <td class="py-2 px-2 text-slate-800 dark:text-slate-300 font-mono">${r.stock_id}</td>
-                <td class="py-2 px-2 text-slate-800 dark:text-slate-300">${r.stock_name}</td>
+                <td class="py-2 px-2 text-slate-800 dark:text-slate-300 font-mono">${window.escapeHtml(r.stock_id)}</td>
+                <td class="py-2 px-2 text-slate-800 dark:text-slate-300">${window.escapeHtml(r.stock_name)}</td>
                 <td class="py-2 px-2 text-right font-mono text-slate-800 dark:text-slate-300">${closeStr}</td>
                 <td class="py-2 px-2 text-right font-mono ${changeCls}">${changeStr}</td>
                 <td class="py-2 px-2 text-right font-mono ${pctCls}">${pctStr}</td>
                 <td class="py-2 px-2 text-right font-mono text-slate-800 dark:text-slate-300">${volStr}</td>
             `;
-            tr.addEventListener("click", () => {
-                if (typeof StockModal !== "undefined" && StockModal.openStockModal) {
-                    StockModal.openStockModal(r.stock_id);
-                }
-            });
             tbody.appendChild(tr);
         });
     }

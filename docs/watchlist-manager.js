@@ -610,10 +610,13 @@ window.WatchlistManagerModal = (() => {
       row.draggable = !readOnly;
       row.dataset.stockId = stockId;
 
-      // Drag Handle + 文字（唯讀時隱藏 grip 並無法拖曳）
+      // Drag Handle + 文字（唯讀時隱藏 grip 並無法拖曳；圖示用 innerHTML、文字用 textContent 防 XSS）
       const leftSpan = document.createElement('span');
       leftSpan.className = 'text-xs font-medium flex items-center gap-1';
-      leftSpan.innerHTML = readOnly ? (stockName ? `${stockId} ${stockName}` : stockId) : `${ICON_GRIP}${stockName ? `${stockId} ${stockName}` : stockId}`;
+      if (!readOnly) {
+        leftSpan.innerHTML = ICON_GRIP;
+      }
+      leftSpan.append(document.createTextNode(stockName ? `${stockId} ${stockName}` : stockId));
 
       const rightBtn = document.createElement('button');
       rightBtn.className = 'w-5 h-5 flex items-center justify-center rounded text-rose-500 dark:text-rose-400 hover:text-rose-600 dark:hover:text-rose-300 bg-rose-50 dark:bg-rose-900 hover:bg-rose-100 dark:hover:bg-rose-800 border border-rose-200 dark:border-rose-700 transition-colors shrink-0 ml-2';
@@ -795,7 +798,7 @@ window.WatchlistManagerModal = (() => {
     // 分割：逗號或空白
     const tokens = raw.split(/[,，\s]+/).filter(Boolean);
     const notFound = [];
-    let addedCount = 0;
+    const toAdd = [];
 
     for (const token of tokens) {
       const trimmed = token.trim();
@@ -827,10 +830,21 @@ window.WatchlistManagerModal = (() => {
       }
 
       if (stockId) {
-        await ws.addToList(listName, stockId);
-        addedCount++;
+        toAdd.push(stockId);
       } else {
         notFound.push(trimmed);
+      }
+    }
+
+    let addedCount = 0;
+    if (toAdd.length > 0) {
+      if (typeof ws.addManyToList === 'function') {
+        addedCount = await ws.addManyToList(listName, toAdd);
+      } else {
+        for (const sid of toAdd) {
+          await ws.addToList(listName, sid);
+          addedCount++;
+        }
       }
     }
 
@@ -887,9 +901,13 @@ window.WatchlistManagerModal = (() => {
     }
 
     // 渲染 dropdown
+    const esc = typeof window.escapeHtml === 'function'
+      ? window.escapeHtml
+      : (s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'));
     dd.innerHTML = results.map(item => {
-      const escapedName = item.name.replace(/&/g, '&').replace(/</g, '<').replace(/>/g, '>');
-      return `<div class="px-2.5 py-1 text-xs cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-900 text-slate-800 dark:text-slate-200 border-b border-slate-100 dark:border-slate-700 last:border-b-0" data-stock-id="${item.id}"><span class="font-mono text-indigo-600 dark:text-indigo-400 mr-2">${item.id}</span>${escapedName}</div>`;
+      const safeId = esc(item.id);
+      const escapedName = esc(item.name);
+      return `<div class="px-2.5 py-1 text-xs cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-900 text-slate-800 dark:text-slate-200 border-b border-slate-100 dark:border-slate-700 last:border-b-0" data-stock-id="${safeId}"><span class="font-mono text-indigo-600 dark:text-indigo-400 mr-2">${safeId}</span>${escapedName}</div>`;
     }).join('');
 
     // 使用 fixed 定位避免被 Modal overflow:hidden 裁切

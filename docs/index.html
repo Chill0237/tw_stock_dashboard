@@ -109,7 +109,7 @@
                             </tr>
                         </thead>
                         <tbody id="watchlist-tbody" class="divide-y divide-slate-100 dark:divide-slate-800">
-                            <tr><td colspan="6" class="text-center py-3 text-slate-700 dark:text-slate-400 text-2xs">loading</td></tr>
+                            <tr><td colspan="6" class="text-center py-3 text-slate-700 dark:text-slate-400 text-[11px]">loading</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -149,11 +149,14 @@
 
             if (!matches.length) { dropdown.classList.add("hidden"); dropdown.innerHTML = ""; return; }
 
-            dropdown.innerHTML = matches.map(item =>
-                `<div class="px-3 py-1.5 text-xs text-slate-800 hover:bg-slate-100 cursor-pointer border-b border-slate-200 last:border-0 flex justify-between dark:text-slate-200 dark:hover:bg-slate-800 dark:border-slate-700" data-stock-id="${item.stock_id}">
-                    <span><span class="text-slate-500 dark:text-slate-400">${item.stock_id}</span> <span class="text-slate-800 dark:text-slate-200">${item.stock_name}</span></span>
-                </div>`
-            ).join("");
+            const esc = window.escapeHtml || (s => String(s ?? ""));
+            dropdown.innerHTML = matches.map(item => {
+                const safeId = esc(item.stock_id);
+                const safeName = esc(item.stock_name);
+                return `<div class="px-3 py-1.5 text-xs text-slate-800 hover:bg-slate-100 cursor-pointer border-b border-slate-200 last:border-0 flex justify-between dark:text-slate-200 dark:hover:bg-slate-800 dark:border-slate-700" data-stock-id="${safeId}">
+                    <span><span class="text-slate-500 dark:text-slate-400">${safeId}</span> <span class="text-slate-800 dark:text-slate-200">${safeName}</span></span>
+                </div>`;
+            }).join("");
             dropdown.classList.remove("hidden");
         }
 

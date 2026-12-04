@@ -364,6 +364,30 @@ window.WatchlistStore = (() => {
   }
 
   /**
+   * 批次將多檔股票代號加入指定清單（僅寫入一次 Gist）
+   * @param {string} listName - 清單名稱
+   * @param {string[]} stockIds - 股票代號陣列
+   * @returns {Promise<number>} 實際新增筆數
+   */
+  async function addManyToList(listName, stockIds) {
+    const data = await _load();
+    const arr = data.lists[listName];
+    if (!arr || !Array.isArray(stockIds) || !stockIds.length) return 0;
+
+    let added = 0;
+    for (const rawId of stockIds) {
+      const sid = String(rawId || '').trim();
+      if (!sid || arr.includes(sid)) continue;
+      arr.push(sid);
+      added++;
+    }
+    if (added > 0) {
+      await _save(data);
+    }
+    return added;
+  }
+
+  /**
    * 將股票代號自指定清單移除
    * @param {string} listName - 清單名稱
    * @param {string} stockId - 股票代號
@@ -467,6 +491,7 @@ window.WatchlistStore = (() => {
     createList,
     deleteList,
     addToList,
+    addManyToList,
     removeFromList,
     moveList,
     renameList,
