@@ -190,6 +190,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     let _watchlistDirty = false;
     let _currentTabId = localStorage.getItem('ACTIVE_TAB') || 'tab-buy-amount';
     let _selectedDate = "latest";
+    let _overlapMinCount = 2;
+    let _lastRankings = null;
 
     function updateDateSelectorVisibility() {
         const label = document.getElementById("date-select-label");
@@ -219,6 +221,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     buildCards();
     initActiveTab();
     setupTabListeners();
+    setupOverlapListeners();
     setupWatchlistListeners();
     initDateSelector();
     loadDropdownDates();
@@ -449,6 +452,8 @@ document.addEventListener("DOMContentLoaded", async () => {
             Object.keys(METRIC_CONFIGS).forEach(key => {
                 renderTable(key, rankings[key] || []);
             });
+            _lastRankings = rankings;
+            renderOverlapTab(rankings);
         } catch (e) {
             console.error("fetch error:", e);
             renderStatusBar("", null);
@@ -456,6 +461,11 @@ document.addEventListener("DOMContentLoaded", async () => {
                 const tbody = document.getElementById(`body-${key}`);
                 if (tbody) tbody.innerHTML = `<tr><td colspan="3" class="text-center py-3 text-rose-600 dark:text-rose-400 text-[11px]">error</td></tr>`;
             });
+            _lastRankings = null;
+            const overlapTbody = document.getElementById("overlap-tbody");
+            if (overlapTbody) overlapTbody.innerHTML = `<tr><td colspan="4" class="text-center py-3 text-rose-600 dark:text-rose-400 text-[11px]">error</td></tr>`;
+            const overlapSummary = document.getElementById("overlap-summary");
+            if (overlapSummary) overlapSummary.textContent = "";
         }
     }
 
@@ -502,6 +512,140 @@ document.addEventListener("DOMContentLoaded", async () => {
                 <td class="py-2 text-right font-mono font-semibold text-xs whitespace-nowrap ${colorClass}">${subHtml}${displayVal}</td>
             `;
             tbody.appendChild(tr);
+        });
+    }
+
+    // ──────────────────────────────────────────
+    // 5b. 跨榜交集計算與渲染
+    // ──────────────────────────────────────────
+    function getMetricOverlapLabel(key, cfg) {
+        if (cfg.tab === "tab-large") {
+            return cfg.title.replace(/^大戶/, "大戶(1000)");
+        }
+        if (cfg.tab === "tab-large400") {
+            return cfg.title.replace(/^大戶/, "大戶(400)");
+        }
+        return cfg.title;
+    }
+
+    function computeOverlapRows(rankings) {
+        const stockMap = new Map();
+
+        Object.entries(METRIC_CONFIGS).forEach(([key, cfg]) => {
+            const items = rankings && Array.isArray(rankings[key]) ? rankings[key] : [];
+            if (!items.length) return;
+
+            const seenInBoard = new Set();
+            const label = getMetricOverlapLabel(key, cfg);
+
+            items.forEach(item => {
+                const stockId = String(item.stock_id || "").trim();
+                if (!stockId || seenInBoard.has(stockId)) return;
+                seenInBoard.add(stockId);
+
+                let entry = stockMap.get(stockId);
+                if (!entry) {
+                    entry = {
+                        stock_id: stockId,
+                        stock_name: String(item.stock_name || "").trim(),
+                        close_price: (item.close_price != null && !isNaN(item.close_price)) ? item.close_price : null,
+                        boards: [],
+                    };
+                    stockMap.set(stockId, entry);
+                } else {
+                    if (!entry.stock_name && item.stock_name) {
+                        entry.stock_name = String(item.stock_name).trim();
+                    }
+                    if (entry.close_price == null && item.close_price != null && !isNaN(item.close_price)) {
+                        entry.close_price = item.close_price;
+                    }
+                }
+                entry.boards.push(label);
+            });
+        });
+
+        const rows = [];
+        stockMap.forEach(entry => {
+            if (entry.boards.length >= 2) {
+                rows.push(entry);
+            }
+        });
+
+        rows.sort((a, b) => (b.boards.length - a.boards.length) || a.stock_id.localeCompare(b.stock_id));
+        return rows;
+    }
+
+    function renderOverlapTab(rankings) {
+        const tbody = document.getElementById("overlap-tbody");
+        const summary = document.getElementById("overlap-summary");
+        if (!tbody) return;
+
+        const allRows = computeOverlapRows(rankings || {});
+        const filtered = allRows.filter(r => r.boards.length >= _overlapMinCount);
+
+        if (summary) {
+            summary.textContent = _overlapMinCount > 2
+                ? `顯示 ${filtered.length} / ${allRows.length} 檔`
+                : `共 ${allRows.length} 檔`;
+        }
+
+        tbody.innerHTML = "";
+        if (!filtered.length) {
+            tbody.innerHTML = `<tr><td colspan="4" class="text-center py-3 text-slate-700 dark:text-slate-400 text-[11px]">no signal</td></tr>`;
+            return;
+        }
+
+        const esc = window.escapeHtml;
+        filtered.forEach(row => {
+            const tr = document.createElement("tr");
+            tr.className = "hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer";
+            tr.dataset.stockId = row.stock_id;
+
+            const displayPrice = (row.close_price != null && !isNaN(row.close_price))
+                ? Number(row.close_price).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+                : "--";
+            const badgesHtml = row.boards.map(label =>
+                `<span class="inline-block px-1.5 py-0.5 text-[11px] rounded bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 whitespace-nowrap">${esc(label)}</span>`
+            ).join("");
+
+            tr.innerHTML = `
+                <td class="py-2 px-2 align-top whitespace-nowrap">
+                    <span class="text-[11px] font-mono text-slate-800 dark:text-slate-300">${esc(row.stock_id)}</span>
+                    <span class="text-xs text-slate-800 dark:text-slate-300 ml-1">${esc(row.stock_name)}</span>
+                </td>
+                <td class="py-2 px-2 align-top text-right font-mono text-slate-800 dark:text-slate-300 whitespace-nowrap">${displayPrice}</td>
+                <td class="py-2 px-2 align-top text-right font-mono font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">${row.boards.length}</td>
+                <td class="py-2 px-2 align-top">
+                    <div class="flex flex-wrap gap-1">${badgesHtml}</div>
+                </td>
+            `;
+            tbody.appendChild(tr);
+        });
+    }
+
+    function setupOverlapListeners() {
+        const filterGroup = document.getElementById("overlap-min-filter");
+        if (!filterGroup) return;
+
+        const ACTIVE_CLS = ["bg-slate-200", "text-slate-800", "dark:bg-slate-700", "dark:text-slate-200"];
+        const INACTIVE_CLS = ["text-slate-500", "dark:text-slate-400", "hover:bg-slate-100", "dark:hover:bg-slate-800"];
+
+        filterGroup.addEventListener("click", (e) => {
+            const btn = e.target.closest(".overlap-min-btn");
+            if (!btn) return;
+            const minVal = Number(btn.dataset.min);
+            if (!minVal || minVal === _overlapMinCount) return;
+
+            _overlapMinCount = minVal;
+            filterGroup.querySelectorAll(".overlap-min-btn").forEach(b => {
+                const isActive = Number(b.dataset.min) === _overlapMinCount;
+                b.classList.remove(...ACTIVE_CLS, ...INACTIVE_CLS);
+                b.classList.add(...(isActive ? ACTIVE_CLS : INACTIVE_CLS));
+            });
+
+            if (_lastRankings) {
+                renderOverlapTab(_lastRankings);
+            }
         });
     }
 
