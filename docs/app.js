@@ -528,6 +528,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     // 5b. 跨榜交集計算與渲染（利多 / 利空獨立頁籤 + 中性標示）
     // ──────────────────────────────────────────
     function getMetricOverlapLabel(key, cfg) {
+        if (cfg.tab === "tab-buy-amount" || cfg.tab === "tab-sell-amount") {
+            return cfg.title.replace(/(買超|賣超)$/, "單日$1");
+        }
         if (cfg.tab === "tab-large") {
             return cfg.title.replace(/^大戶/, "大戶(1000)");
         }
