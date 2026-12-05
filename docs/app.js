@@ -131,55 +131,55 @@ document.addEventListener("DOMContentLoaded", async () => {
     // ──────────────────────────────────────────
     const METRIC_CONFIGS = {
         // 1. 法人買超（金額）(4) — 後端單位為千元
-        "buysell_total_buy_amount":    { tab:"tab-buy-amount", title:"三大法人買超",        unit:"百萬元", valueKey:"value", isBuy:true },
-        "buysell_foreign_buy_amount":  { tab:"tab-buy-amount", title:"外資買超",            unit:"百萬元", valueKey:"value", isBuy:true },
-        "buysell_trust_buy_amount":    { tab:"tab-buy-amount", title:"投信買超",            unit:"百萬元", valueKey:"value", isBuy:true },
-        "buysell_prop_buy_amount":     { tab:"tab-buy-amount", title:"自營商買超",          unit:"百萬元", valueKey:"value", isBuy:true },
+        "buysell_total_buy_amount":    { tab:"tab-buy-amount", title:"三大法人買超",        unit:"百萬元", valueKey:"value", sentiment:"bull" },
+        "buysell_foreign_buy_amount":  { tab:"tab-buy-amount", title:"外資買超",            unit:"百萬元", valueKey:"value", sentiment:"bull" },
+        "buysell_trust_buy_amount":    { tab:"tab-buy-amount", title:"投信買超",            unit:"百萬元", valueKey:"value", sentiment:"bull" },
+        "buysell_prop_buy_amount":     { tab:"tab-buy-amount", title:"自營商買超",          unit:"百萬元", valueKey:"value", sentiment:"bull" },
         // 2. 法人賣超（金額）(4) — 後端單位為千元
-        "buysell_total_sell_amount":   { tab:"tab-sell-amount", title:"三大法人賣超",        unit:"百萬元", valueKey:"value", isBuy:false },
-        "buysell_foreign_sell_amount": { tab:"tab-sell-amount", title:"外資賣超",            unit:"百萬元", valueKey:"value", isBuy:false },
-        "buysell_trust_sell_amount":   { tab:"tab-sell-amount", title:"投信賣超",            unit:"百萬元", valueKey:"value", isBuy:false },
-        "buysell_prop_sell_amount":    { tab:"tab-sell-amount", title:"自營商賣超",          unit:"百萬元", valueKey:"value", isBuy:false },
+        "buysell_total_sell_amount":   { tab:"tab-sell-amount", title:"三大法人賣超",        unit:"百萬元", valueKey:"value", sentiment:"bear" },
+        "buysell_foreign_sell_amount": { tab:"tab-sell-amount", title:"外資賣超",            unit:"百萬元", valueKey:"value", sentiment:"bear" },
+        "buysell_trust_sell_amount":   { tab:"tab-sell-amount", title:"投信賣超",            unit:"百萬元", valueKey:"value", sentiment:"bear" },
+        "buysell_prop_sell_amount":    { tab:"tab-sell-amount", title:"自營商賣超",          unit:"百萬元", valueKey:"value", sentiment:"bear" },
         // 3. 法人五日買超（金額）(4) — 後端單位為千元（最近 5 個交易日累計）
-        "buysell5d_total_buy_amount":   { tab:"tab-inst-5d-buy", title:"三大法人 5 日買超", unit:"百萬元", valueKey:"value", isBuy:true },
-        "buysell5d_foreign_buy_amount": { tab:"tab-inst-5d-buy", title:"外資 5 日買超",     unit:"百萬元", valueKey:"value", isBuy:true },
-        "buysell5d_trust_buy_amount":   { tab:"tab-inst-5d-buy", title:"投信 5 日買超",     unit:"百萬元", valueKey:"value", isBuy:true },
-        "buysell5d_prop_buy_amount":    { tab:"tab-inst-5d-buy", title:"自營商 5 日買超",   unit:"百萬元", valueKey:"value", isBuy:true },
+        "buysell5d_total_buy_amount":   { tab:"tab-inst-5d-buy", title:"三大法人 5 日買超", unit:"百萬元", valueKey:"value", sentiment:"bull" },
+        "buysell5d_foreign_buy_amount": { tab:"tab-inst-5d-buy", title:"外資 5 日買超",     unit:"百萬元", valueKey:"value", sentiment:"bull" },
+        "buysell5d_trust_buy_amount":   { tab:"tab-inst-5d-buy", title:"投信 5 日買超",     unit:"百萬元", valueKey:"value", sentiment:"bull" },
+        "buysell5d_prop_buy_amount":    { tab:"tab-inst-5d-buy", title:"自營商 5 日買超",   unit:"百萬元", valueKey:"value", sentiment:"bull" },
         // 4. 法人五日賣超（金額）(4)
-        "buysell5d_total_sell_amount":   { tab:"tab-inst-5d-sell", title:"三大法人 5 日賣超", unit:"百萬元", valueKey:"value", isBuy:false },
-        "buysell5d_foreign_sell_amount": { tab:"tab-inst-5d-sell", title:"外資 5 日賣超",     unit:"百萬元", valueKey:"value", isBuy:false },
-        "buysell5d_trust_sell_amount":   { tab:"tab-inst-5d-sell", title:"投信 5 日賣超",     unit:"百萬元", valueKey:"value", isBuy:false },
-        "buysell5d_prop_sell_amount":    { tab:"tab-inst-5d-sell", title:"自營商 5 日賣超",   unit:"百萬元", valueKey:"value", isBuy:false },
+        "buysell5d_total_sell_amount":   { tab:"tab-inst-5d-sell", title:"三大法人 5 日賣超", unit:"百萬元", valueKey:"value", sentiment:"bear" },
+        "buysell5d_foreign_sell_amount": { tab:"tab-inst-5d-sell", title:"外資 5 日賣超",     unit:"百萬元", valueKey:"value", sentiment:"bear" },
+        "buysell5d_trust_sell_amount":   { tab:"tab-inst-5d-sell", title:"投信 5 日賣超",     unit:"百萬元", valueKey:"value", sentiment:"bear" },
+        "buysell5d_prop_sell_amount":    { tab:"tab-inst-5d-sell", title:"自營商 5 日賣超",   unit:"百萬元", valueKey:"value", sentiment:"bear" },
         // 4b. 法人十日買超（金額）(4) — 最近 10 個交易日累計
-        "buysell10d_total_buy_amount":   { tab:"tab-inst-10d-buy", title:"三大法人 10 日買超", unit:"百萬元", valueKey:"value", isBuy:true },
-        "buysell10d_foreign_buy_amount": { tab:"tab-inst-10d-buy", title:"外資 10 日買超",     unit:"百萬元", valueKey:"value", isBuy:true },
-        "buysell10d_trust_buy_amount":   { tab:"tab-inst-10d-buy", title:"投信 10 日買超",     unit:"百萬元", valueKey:"value", isBuy:true },
-        "buysell10d_prop_buy_amount":    { tab:"tab-inst-10d-buy", title:"自營商 10 日買超",   unit:"百萬元", valueKey:"value", isBuy:true },
+        "buysell10d_total_buy_amount":   { tab:"tab-inst-10d-buy", title:"三大法人 10 日買超", unit:"百萬元", valueKey:"value", sentiment:"bull" },
+        "buysell10d_foreign_buy_amount": { tab:"tab-inst-10d-buy", title:"外資 10 日買超",     unit:"百萬元", valueKey:"value", sentiment:"bull" },
+        "buysell10d_trust_buy_amount":   { tab:"tab-inst-10d-buy", title:"投信 10 日買超",     unit:"百萬元", valueKey:"value", sentiment:"bull" },
+        "buysell10d_prop_buy_amount":    { tab:"tab-inst-10d-buy", title:"自營商 10 日買超",   unit:"百萬元", valueKey:"value", sentiment:"bull" },
         // 4c. 法人十日賣超（金額）(4)
-        "buysell10d_total_sell_amount":   { tab:"tab-inst-10d-sell", title:"三大法人 10 日賣超", unit:"百萬元", valueKey:"value", isBuy:false },
-        "buysell10d_foreign_sell_amount": { tab:"tab-inst-10d-sell", title:"外資 10 日賣超",     unit:"百萬元", valueKey:"value", isBuy:false },
-        "buysell10d_trust_sell_amount":   { tab:"tab-inst-10d-sell", title:"投信 10 日賣超",     unit:"百萬元", valueKey:"value", isBuy:false },
-        "buysell10d_prop_sell_amount":    { tab:"tab-inst-10d-sell", title:"自營商 10 日賣超",   unit:"百萬元", valueKey:"value", isBuy:false },
+        "buysell10d_total_sell_amount":   { tab:"tab-inst-10d-sell", title:"三大法人 10 日賣超", unit:"百萬元", valueKey:"value", sentiment:"bear" },
+        "buysell10d_foreign_sell_amount": { tab:"tab-inst-10d-sell", title:"外資 10 日賣超",     unit:"百萬元", valueKey:"value", sentiment:"bear" },
+        "buysell10d_trust_sell_amount":   { tab:"tab-inst-10d-sell", title:"投信 10 日賣超",     unit:"百萬元", valueKey:"value", sentiment:"bear" },
+        "buysell10d_prop_sell_amount":    { tab:"tab-inst-10d-sell", title:"自營商 10 日賣超",   unit:"百萬元", valueKey:"value", sentiment:"bear" },
         // 5. 融資券增減 (4) — 後端單位為千元
-        "margin_fin_buy":    { tab:"tab-margin", title:"融資增加",      unit:"百萬元", valueKey:"value", isBuy:true },
-        "margin_fin_sell":   { tab:"tab-margin", title:"融資減少",      unit:"百萬元", valueKey:"value", isBuy:false },
-        "margin_mar_buy":    { tab:"tab-margin", title:"融券增加",      unit:"百萬元", valueKey:"value", isBuy:false },
-        "margin_mar_sell":   { tab:"tab-margin", title:"融券減少",      unit:"百萬元", valueKey:"value", isBuy:true },
+        "margin_fin_buy":    { tab:"tab-margin", title:"融資增加",      unit:"百萬元", valueKey:"value", sentiment:"neutral" },
+        "margin_fin_sell":   { tab:"tab-margin", title:"融資減少",      unit:"百萬元", valueKey:"value", sentiment:"neutral" },
+        "margin_mar_buy":    { tab:"tab-margin", title:"融券增加",      unit:"百萬元", valueKey:"value", sentiment:"neutral" },
+        "margin_mar_sell":   { tab:"tab-margin", title:"融券減少",      unit:"百萬元", valueKey:"value", sentiment:"neutral" },
         // 6. 爆量 (4)
-        "surge_daily":   { tab:"tab-momentum", title:"單日爆量倍數",  unit:"倍", valueKey:"surge_ratio",   isBuy:true },
-        "surge_weekly":  { tab:"tab-momentum", title:"週量增溫倍數",  unit:"倍", valueKey:"weekly_ratio",  isBuy:true },
-        "streak_trust":  { tab:"tab-momentum", title:"投信連買強度",  unit:"%", valueKey:"intensity", subKey:"streak_days", subUnit:"天", isBuy:true },
-        "streak_foreign":{ tab:"tab-momentum", title:"外資連買強度",  unit:"%", valueKey:"intensity", subKey:"streak_days", subUnit:"天", isBuy:true },
+        "surge_daily":   { tab:"tab-momentum", title:"單日爆量倍數",  unit:"倍", valueKey:"surge_ratio",   sentiment:"neutral" },
+        "surge_weekly":  { tab:"tab-momentum", title:"週量增溫倍數",  unit:"倍", valueKey:"weekly_ratio",  sentiment:"neutral" },
+        "streak_trust":  { tab:"tab-momentum", title:"投信連買強度",  unit:"%", valueKey:"intensity", subKey:"streak_days", subUnit:"天", sentiment:"bull" },
+        "streak_foreign":{ tab:"tab-momentum", title:"外資連買強度",  unit:"%", valueKey:"intensity", subKey:"streak_days", subUnit:"天", sentiment:"bull" },
         // 7. 大戶增減 (4)
-        "chip_large_ratio_buy":  { tab:"tab-large", title:"大戶比例增", unit:"%", valueKey:"ratio_change", legacyValueKey:"大戶比例增幅", isBuy:true },
-        "chip_large_ratio_sell": { tab:"tab-large", title:"大戶比例減", unit:"%", valueKey:"ratio_change", legacyValueKey:"大戶比例增幅", isBuy:false },
-        "chip_large_count_buy":  { tab:"tab-large", title:"大戶人數增", unit:"人", valueKey:"count_change", legacyValueKey:"大戶人數增幅", isBuy:true },
-        "chip_large_count_sell": { tab:"tab-large", title:"大戶人數減", unit:"人", valueKey:"count_change", legacyValueKey:"大戶人數增幅", isBuy:false },
+        "chip_large_ratio_buy":  { tab:"tab-large", title:"大戶比例增", unit:"%", valueKey:"ratio_change", legacyValueKey:"大戶比例增幅", sentiment:"bull" },
+        "chip_large_ratio_sell": { tab:"tab-large", title:"大戶比例減", unit:"%", valueKey:"ratio_change", legacyValueKey:"大戶比例增幅", sentiment:"bear" },
+        "chip_large_count_buy":  { tab:"tab-large", title:"大戶人數增", unit:"人", valueKey:"count_change", legacyValueKey:"大戶人數增幅", sentiment:"bull" },
+        "chip_large_count_sell": { tab:"tab-large", title:"大戶人數減", unit:"人", valueKey:"count_change", legacyValueKey:"大戶人數增幅", sentiment:"bear" },
         // 7b. 大戶(400)增減 (4) — 400 張以上
-        "chip_large400_ratio_buy":  { tab:"tab-large400", title:"大戶比例增", unit:"%", valueKey:"ratio_change", legacyValueKey:"大戶比例增幅", isBuy:true },
-        "chip_large400_ratio_sell": { tab:"tab-large400", title:"大戶比例減", unit:"%", valueKey:"ratio_change", legacyValueKey:"大戶比例增幅", isBuy:false },
-        "chip_large400_count_buy":  { tab:"tab-large400", title:"大戶人數增", unit:"人", valueKey:"count_change", legacyValueKey:"大戶人數增幅", isBuy:true },
-        "chip_large400_count_sell": { tab:"tab-large400", title:"大戶人數減", unit:"人", valueKey:"count_change", legacyValueKey:"大戶人數增幅", isBuy:false },
+        "chip_large400_ratio_buy":  { tab:"tab-large400", title:"大戶比例增", unit:"%", valueKey:"ratio_change", legacyValueKey:"大戶比例增幅", sentiment:"bull" },
+        "chip_large400_ratio_sell": { tab:"tab-large400", title:"大戶比例減", unit:"%", valueKey:"ratio_change", legacyValueKey:"大戶比例增幅", sentiment:"bear" },
+        "chip_large400_count_buy":  { tab:"tab-large400", title:"大戶人數增", unit:"人", valueKey:"count_change", legacyValueKey:"大戶人數增幅", sentiment:"bull" },
+        "chip_large400_count_sell": { tab:"tab-large400", title:"大戶人數減", unit:"人", valueKey:"count_change", legacyValueKey:"大戶人數增幅", sentiment:"bear" },
     };
 
     // ──────────────────────────────────────────
@@ -190,8 +190,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     let _watchlistDirty = false;
     let _currentTabId = localStorage.getItem('ACTIVE_TAB') || 'tab-buy-amount';
     let _selectedDate = "latest";
-    let _overlapMinCount = 2;
-    let _lastRankings = null;
 
     function updateDateSelectorVisibility() {
         const label = document.getElementById("date-select-label");
@@ -221,7 +219,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     buildCards();
     initActiveTab();
     setupTabListeners();
-    setupOverlapListeners();
     setupWatchlistListeners();
     initDateSelector();
     loadDropdownDates();
@@ -271,10 +268,18 @@ document.addEventListener("DOMContentLoaded", async () => {
     function initActiveTab() {
         const buttons = document.querySelectorAll(".tab-btn");
         const contents = document.querySelectorAll(".tab-content");
-        const tabId = localStorage.getItem('ACTIVE_TAB') || 'tab-buy-amount';
+        let tabId = localStorage.getItem('ACTIVE_TAB') || 'tab-buy-amount';
+        if (tabId === 'tab-overlap') {
+            tabId = 'tab-overlap-bull';
+        }
 
-        const btn = Array.from(buttons).find(b => b.dataset.tab === tabId);
-        const target = document.getElementById(tabId);
+        let btn = Array.from(buttons).find(b => b.dataset.tab === tabId);
+        let target = document.getElementById(tabId);
+        if (!btn || !target) {
+            tabId = 'tab-buy-amount';
+            btn = Array.from(buttons).find(b => b.dataset.tab === tabId);
+            target = document.getElementById(tabId);
+        }
 
         if (btn && target) {
             buttons.forEach(b => {
@@ -452,8 +457,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             Object.keys(METRIC_CONFIGS).forEach(key => {
                 renderTable(key, rankings[key] || []);
             });
-            _lastRankings = rankings;
-            renderOverlapTab(rankings);
+            renderOverlapTabs(rankings);
         } catch (e) {
             console.error("fetch error:", e);
             renderStatusBar("", null);
@@ -461,11 +465,12 @@ document.addEventListener("DOMContentLoaded", async () => {
                 const tbody = document.getElementById(`body-${key}`);
                 if (tbody) tbody.innerHTML = `<tr><td colspan="3" class="text-center py-3 text-rose-600 dark:text-rose-400 text-[11px]">error</td></tr>`;
             });
-            _lastRankings = null;
-            const overlapTbody = document.getElementById("overlap-tbody");
-            if (overlapTbody) overlapTbody.innerHTML = `<tr><td colspan="4" class="text-center py-3 text-rose-600 dark:text-rose-400 text-[11px]">error</td></tr>`;
-            const overlapSummary = document.getElementById("overlap-summary");
-            if (overlapSummary) overlapSummary.textContent = "";
+            ["bull", "bear"].forEach(mode => {
+                const tbody = document.getElementById(`overlap-${mode}-tbody`);
+                if (tbody) tbody.innerHTML = `<tr><td colspan="4" class="text-center py-3 text-rose-600 dark:text-rose-400 text-[11px]">error</td></tr>`;
+                const summary = document.getElementById(`overlap-${mode}-summary`);
+                if (summary) summary.textContent = "";
+            });
         }
     }
 
@@ -483,7 +488,11 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
 
         const cfg = METRIC_CONFIGS[metricKey];
-        const colorClass = cfg.isBuy ? "text-rose-600 dark:text-rose-500" : "text-emerald-500 dark:text-emerald-500";
+        const colorClass = cfg.sentiment === "bull"
+            ? "text-rose-600 dark:text-rose-500"
+            : cfg.sentiment === "bear"
+                ? "text-emerald-500 dark:text-emerald-500"
+                : "text-amber-600 dark:text-amber-400";
 
         data.forEach(item => {
             const tr = document.createElement("tr");
@@ -516,7 +525,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 
     // ──────────────────────────────────────────
-    // 5b. 跨榜交集計算與渲染
+    // 5b. 跨榜交集計算與渲染（利多 / 利空獨立頁籤 + 中性標示）
     // ──────────────────────────────────────────
     function getMetricOverlapLabel(key, cfg) {
         if (cfg.tab === "tab-large") {
@@ -528,7 +537,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         return cfg.title;
     }
 
-    function computeOverlapRows(rankings) {
+    function computeOverlapData(rankings) {
         const stockMap = new Map();
 
         Object.entries(METRIC_CONFIGS).forEach(([key, cfg]) => {
@@ -537,6 +546,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
             const seenInBoard = new Set();
             const label = getMetricOverlapLabel(key, cfg);
+            const sentiment = cfg.sentiment;
 
             items.forEach(item => {
                 const stockId = String(item.stock_id || "").trim();
@@ -549,7 +559,9 @@ document.addEventListener("DOMContentLoaded", async () => {
                         stock_id: stockId,
                         stock_name: String(item.stock_name || "").trim(),
                         close_price: (item.close_price != null && !isNaN(item.close_price)) ? item.close_price : null,
-                        boards: [],
+                        bull: [],
+                        neutral: [],
+                        bear: [],
                     };
                     stockMap.set(stockId, entry);
                 } else {
@@ -560,43 +572,65 @@ document.addEventListener("DOMContentLoaded", async () => {
                         entry.close_price = item.close_price;
                     }
                 }
-                entry.boards.push(label);
+                entry[sentiment].push(label);
             });
         });
 
-        const rows = [];
+        const bullRows = [];
+        const bearRows = [];
         stockMap.forEach(entry => {
-            if (entry.boards.length >= 2) {
-                rows.push(entry);
-            }
+            if (entry.bull.length >= 2) bullRows.push(entry);
+            if (entry.bear.length >= 2) bearRows.push(entry);
         });
 
-        rows.sort((a, b) => (b.boards.length - a.boards.length) || a.stock_id.localeCompare(b.stock_id));
-        return rows;
+        bullRows.sort((a, b) =>
+            (b.bull.length - a.bull.length) ||
+            (b.neutral.length - a.neutral.length) ||
+            (a.bear.length - b.bear.length) ||
+            a.stock_id.localeCompare(b.stock_id)
+        );
+        bearRows.sort((a, b) =>
+            (b.bear.length - a.bear.length) ||
+            (b.neutral.length - a.neutral.length) ||
+            (a.bull.length - b.bull.length) ||
+            a.stock_id.localeCompare(b.stock_id)
+        );
+
+        return { bullRows, bearRows };
     }
 
-    function renderOverlapTab(rankings) {
-        const tbody = document.getElementById("overlap-tbody");
-        const summary = document.getElementById("overlap-summary");
+    const OVERLAP_BADGE_CLASSES = {
+        bull: "inline-block px-1.5 py-0.5 text-[11px] rounded bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/70 whitespace-nowrap",
+        neutral: "inline-block px-1.5 py-0.5 text-[11px] rounded font-medium bg-amber-50 text-amber-700 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700 whitespace-nowrap",
+        bear: "inline-block px-1.5 py-0.5 text-[11px] rounded bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70 whitespace-nowrap",
+    };
+
+    const OVERLAP_COUNT_CLASSES = {
+        bull: "text-rose-600 dark:text-rose-400",
+        neutral: "text-amber-600 dark:text-amber-400",
+        bear: "text-emerald-600 dark:text-emerald-400",
+        zero: "text-slate-300 dark:text-slate-600",
+    };
+
+    function renderOverlapTable(mode, rows) {
+        const tbody = document.getElementById(`overlap-${mode}-tbody`);
+        const summary = document.getElementById(`overlap-${mode}-summary`);
         if (!tbody) return;
 
-        const allRows = computeOverlapRows(rankings || {});
-        const filtered = allRows.filter(r => r.boards.length >= _overlapMinCount);
-
         if (summary) {
-            summary.textContent = _overlapMinCount > 2
-                ? `顯示 ${filtered.length} / ${allRows.length} 檔`
-                : `共 ${allRows.length} 檔`;
+            summary.textContent = `共 ${rows.length} 檔`;
         }
 
         tbody.innerHTML = "";
-        if (!filtered.length) {
+        if (!rows.length) {
             tbody.innerHTML = `<tr><td colspan="4" class="text-center py-3 text-slate-700 dark:text-slate-400 text-[11px]">no signal</td></tr>`;
             return;
         }
 
+        const order = mode === "bull" ? ["bull", "neutral", "bear"] : ["bear", "neutral", "bull"];
         const esc = window.escapeHtml;
-        filtered.forEach(row => {
+
+        rows.forEach(row => {
             const tr = document.createElement("tr");
             tr.className = "hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer";
             tr.dataset.stockId = row.stock_id;
@@ -604,8 +638,16 @@ document.addEventListener("DOMContentLoaded", async () => {
             const displayPrice = (row.close_price != null && !isNaN(row.close_price))
                 ? Number(row.close_price).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
                 : "--";
-            const badgesHtml = row.boards.map(label =>
-                `<span class="inline-block px-1.5 py-0.5 text-[11px] rounded bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 whitespace-nowrap">${esc(label)}</span>`
+
+            const countsHtml = order.map((grp, idx) => {
+                const count = row[grp].length;
+                const colorCls = count > 0 ? OVERLAP_COUNT_CLASSES[grp] : OVERLAP_COUNT_CLASSES.zero;
+                const weightCls = idx === 0 ? "font-semibold" : "font-normal";
+                return `<span class="${weightCls} ${colorCls}">${count}</span>`;
+            }).join(`<span class="text-slate-300 dark:text-slate-600 mx-0.5">/</span>`);
+
+            const badgesHtml = order.flatMap(grp =>
+                row[grp].map(label => `<span class="${OVERLAP_BADGE_CLASSES[grp]}">${esc(label)}</span>`)
             ).join("");
 
             tr.innerHTML = `
@@ -614,7 +656,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                     <span class="text-xs text-slate-800 dark:text-slate-300 ml-1">${esc(row.stock_name)}</span>
                 </td>
                 <td class="py-2 px-2 align-top text-right font-mono text-slate-800 dark:text-slate-300 whitespace-nowrap">${displayPrice}</td>
-                <td class="py-2 px-2 align-top text-right font-mono font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">${row.boards.length}</td>
+                <td class="py-2 px-2 align-top text-right font-mono whitespace-nowrap">${countsHtml}</td>
                 <td class="py-2 px-2 align-top">
                     <div class="flex flex-wrap gap-1">${badgesHtml}</div>
                 </td>
@@ -623,30 +665,10 @@ document.addEventListener("DOMContentLoaded", async () => {
         });
     }
 
-    function setupOverlapListeners() {
-        const filterGroup = document.getElementById("overlap-min-filter");
-        if (!filterGroup) return;
-
-        const ACTIVE_CLS = ["bg-slate-200", "text-slate-800", "dark:bg-slate-700", "dark:text-slate-200"];
-        const INACTIVE_CLS = ["text-slate-500", "dark:text-slate-400", "hover:bg-slate-100", "dark:hover:bg-slate-800"];
-
-        filterGroup.addEventListener("click", (e) => {
-            const btn = e.target.closest(".overlap-min-btn");
-            if (!btn) return;
-            const minVal = Number(btn.dataset.min);
-            if (!minVal || minVal === _overlapMinCount) return;
-
-            _overlapMinCount = minVal;
-            filterGroup.querySelectorAll(".overlap-min-btn").forEach(b => {
-                const isActive = Number(b.dataset.min) === _overlapMinCount;
-                b.classList.remove(...ACTIVE_CLS, ...INACTIVE_CLS);
-                b.classList.add(...(isActive ? ACTIVE_CLS : INACTIVE_CLS));
-            });
-
-            if (_lastRankings) {
-                renderOverlapTab(_lastRankings);
-            }
-        });
+    function renderOverlapTabs(rankings) {
+        const { bullRows, bearRows } = computeOverlapData(rankings || {});
+        renderOverlapTable("bull", bullRows);
+        renderOverlapTable("bear", bearRows);
     }
 
     // ──────────────────────────────────────────

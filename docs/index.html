@@ -67,7 +67,8 @@
             <button class="tab-btn px-3 py-1.5 text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300" data-tab="tab-momentum">爆量</button>
             <button class="tab-btn px-3 py-1.5 text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300" data-tab="tab-large">大戶(1000)</button>
             <button class="tab-btn px-3 py-1.5 text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300" data-tab="tab-large400">大戶(400)</button>
-            <button class="tab-btn px-3 py-1.5 text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300" data-tab="tab-overlap">跨榜交集</button>
+            <button class="tab-btn px-3 py-1.5 text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300" data-tab="tab-overlap-bull">跨榜利多</button>
+            <button class="tab-btn px-3 py-1.5 text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300" data-tab="tab-overlap-bear">跨榜利空</button>
             <button class="tab-btn px-3 py-1.5 text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300" data-tab="tab-watchlist">自選</button>
         </div>
     </header>
@@ -84,28 +85,44 @@
         <div id="tab-momentum" class="tab-content hidden grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch"></div>
         <div id="tab-large" class="tab-content hidden grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch"></div>
         <div id="tab-large400" class="tab-content hidden grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch"></div>
-        <div id="tab-overlap" class="tab-content hidden">
+        <div id="tab-overlap-bull" class="tab-content hidden">
             <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-4">
-                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-                    <div id="overlap-min-filter" class="inline-flex border border-slate-200 dark:border-slate-700 rounded overflow-hidden">
-                        <button class="overlap-min-btn px-2.5 py-1 text-xs bg-slate-200 text-slate-800 dark:bg-slate-700 dark:text-slate-200" data-min="2">≥2</button>
-                        <button class="overlap-min-btn px-2.5 py-1 text-xs text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800" data-min="3">≥3</button>
-                        <button class="overlap-min-btn px-2.5 py-1 text-xs text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800" data-min="5">≥5</button>
-                        <button class="overlap-min-btn px-2.5 py-1 text-xs text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800" data-min="8">≥8</button>
-                    </div>
-                    <span id="overlap-summary" class="text-xs text-slate-500 dark:text-slate-400"></span>
+                <div class="flex items-center justify-end mb-3">
+                    <span id="overlap-bull-summary" class="text-xs text-slate-500 dark:text-slate-400"></span>
                 </div>
                 <div class="overflow-x-auto">
-                    <table id="overlap-table" class="w-full text-xs border-collapse">
+                    <table id="overlap-bull-table" class="w-full text-xs border-collapse">
                         <thead>
                             <tr class="text-slate-700 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
                                 <th class="w-36 py-2 px-2 text-left font-normal whitespace-nowrap">代號名稱</th>
                                 <th class="w-20 py-2 px-2 text-right font-normal whitespace-nowrap">收盤</th>
-                                <th class="w-20 py-2 px-2 text-right font-normal whitespace-nowrap">榜單數</th>
+                                <th class="w-28 py-2 px-2 text-right font-normal whitespace-nowrap">多 / 中 / 空</th>
                                 <th class="py-2 px-2 text-left font-normal">上榜項目</th>
                             </tr>
                         </thead>
-                        <tbody id="overlap-tbody" class="divide-y divide-slate-100 dark:divide-slate-800">
+                        <tbody id="overlap-bull-tbody" class="divide-y divide-slate-100 dark:divide-slate-800">
+                            <tr><td colspan="4" class="text-center py-3 text-slate-700 dark:text-slate-400 text-[11px]">loading</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        <div id="tab-overlap-bear" class="tab-content hidden">
+            <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-4">
+                <div class="flex items-center justify-end mb-3">
+                    <span id="overlap-bear-summary" class="text-xs text-slate-500 dark:text-slate-400"></span>
+                </div>
+                <div class="overflow-x-auto">
+                    <table id="overlap-bear-table" class="w-full text-xs border-collapse">
+                        <thead>
+                            <tr class="text-slate-700 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
+                                <th class="w-36 py-2 px-2 text-left font-normal whitespace-nowrap">代號名稱</th>
+                                <th class="w-20 py-2 px-2 text-right font-normal whitespace-nowrap">收盤</th>
+                                <th class="w-28 py-2 px-2 text-right font-normal whitespace-nowrap">空 / 中 / 多</th>
+                                <th class="py-2 px-2 text-left font-normal">上榜項目</th>
+                            </tr>
+                        </thead>
+                        <tbody id="overlap-bear-tbody" class="divide-y divide-slate-100 dark:divide-slate-800">
                             <tr><td colspan="4" class="text-center py-3 text-slate-700 dark:text-slate-400 text-[11px]">loading</td></tr>
                         </tbody>
                     </table>
