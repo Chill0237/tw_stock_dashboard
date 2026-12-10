@@ -25,8 +25,12 @@ window.StockModal = (() => {
   let lwcMASeries = {};
   let lwcBBUpper = null;
   let lwcBBLower = null;
-  let chartJsInstance = null;
-  let chartJsType = null; // 'institutional' | 'margin' | null — 用於 theme toggle 時 rebuild 配色
+  let subPanes = [];        // 與 K 線同步的副圖（法人/融資/融券），每個為獨立 LWC chart
+  let masterDates = [];     // K 線的完整日期軸；所有副圖都以此補 whitespace，使 logical index 一致
+  let tdccCtl = null;       // 集保金字塔控制器 { selectByDate(date) }
+  let syncGuard = false;    // 避免 crosshair 同步時互相觸發造成迴圈
+  let rangeGuard = false;   // 避免可視範圍同步時互相觸發造成迴圈
+  let barByDate = new Map();// date → 已 LOCF 補齊的 K 線資料
   let resizeObserver = null;
   let els = {};
   let currentMode = 'ma';
@@ -38,6 +42,7 @@ window.StockModal = (() => {
   const MA_WINDOWS = [5, 10, 20, 60, 120, 240];
   const MA_COLORS = { ma5: '#06b0df', ma10: '#fa8beb', ma20: '#8b5cf6', ma60: '#10b981', ma120: '#ff6a07', ma240: '#f42929' };
   const MA_COLORS_LIGHT = { ma5: '#00acfc', ma10: '#de62ce', ma20: '#6d28d9', ma60: '#059669', ma120: '#d95c08', ma240: '#de1d1d' };
+  const PRICE_SCALE_WIDTH = 64; // 所有圖表右側價格軸固定寬度，確保繪圖區左右邊界對齊
   const BB_COLOR = '#a78bfa';
   const BB_COLOR_LIGHT = '#7c3aed';
   const C = { up: 'rgba(239,68,68,0.5)', upBorder: '#ef4444', down: 'rgba(16,185,129,0.5)', downBorder: '#10b981', foreign: '#3b82f6', trust: '#10b981', prop: '#f59e0b' };
@@ -53,19 +58,6 @@ window.StockModal = (() => {
       bg: '#f8fafc', text: '#475569', grid: '#e2e8f0',
       crosshairLine: '#94a3b8', crosshairLabelBg: '#cbd5e1',
       border: '#cbd5e1',
-    },
-  };
-
-  const CHARTJS_THEME = {
-    dark: {
-      legendColor: '#94a3b8', tooltipBg: '#1e293b', tooltipTitle: '#f1f5f9', tooltipBody: '#cbd5e1', tooltipBorder: '#334155',
-      gridColor: '#1e293b', tickColor: '#64748b',
-      yGridColor: '#1e293b', yTickColor: '#64748b',
-    },
-    light: {
-      legendColor: '#475569', tooltipBg: '#f1f5f9', tooltipTitle: '#1e293b', tooltipBody: '#475569', tooltipBorder: '#cbd5e1',
-      gridColor: '#e2e8f0', tickColor: '#64748b',
-      yGridColor: '#e2e8f0', yTickColor: '#64748b',
     },
   };
 
@@ -112,7 +104,9 @@ window.StockModal = (() => {
             <button id="modal-close-btn" class="ml-2 text-gray-600 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-200 text-xl leading-none">&times;</button>
           </div>
         </div>
-        <div class="shrink-0 px-3 pt-2 pb-0" style="height:45%;min-height:280px;">
+        <div id="modal-scroll" class="flex-1 min-h-0 overflow-y-auto">
+        <div class="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900">
+        <div class="px-3 pt-2 pb-0" style="height:clamp(220px,36vh,320px);">
           <div id="kline-container" class="w-full h-full"></div>
         </div>
           <div id="chart-controls" class="shrink-0 flex items-center px-3 py-1 gap-2 border-b border-slate-200 dark:border-slate-700" style="min-height:38px;">
@@ -126,12 +120,13 @@ window.StockModal = (() => {
             <button id="mode-btn-bb" class="px-2 py-0.5 rounded text-gray-600 dark:text-slate-400" style="font-size:11px;">BB</button>
           </div>
         </div>
-        <div class="shrink-0 flex border-b border-slate-200 dark:border-slate-700">
-          <button class="sub-tab-btn px-3 py-1.5 text-xs font-medium border-b-2 border-emerald-500 text-emerald-600 dark:text-emerald-500" data-subtab="institutional">法人買賣超</button>
-          <button class="sub-tab-btn px-3 py-1.5 text-xs font-medium border-b-2 border-transparent text-gray-600 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-300" data-subtab="margin">融資融券餘額</button>
-          <button class="sub-tab-btn px-3 py-1.5 text-xs font-medium border-b-2 border-transparent text-gray-600 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-300" data-subtab="tdcc">集保股權分布</button>
         </div>
-        <div class="flex-1 min-h-0 px-3 py-2"><div id="subchart-container" class="w-full h-full relative"><div class="absolute inset-0 flex items-center justify-center text-gray-600 dark:text-slate-600 text-xs">選取頁籤以檢視圖表</div></div></div>
+        <div id="sync-stack" class="px-3 pt-1 flex flex-col" style="gap:1px;"></div>
+        <div class="px-3 pt-2 pb-3 mt-1 border-t border-slate-200 dark:border-slate-700">
+          <div class="text-xs font-medium text-emerald-600 dark:text-emerald-500 mb-1">集保股權分布（週）— 隨十字游標日期切換</div>
+          <div id="tdcc-container"></div>
+        </div>
+        </div>
       </div>
     </div>`;
     const wrapper = document.createElement('div');
@@ -144,9 +139,10 @@ window.StockModal = (() => {
     els.headerInfo = document.getElementById('modal-header-info');
     els.closeBtn = document.getElementById('modal-close-btn');
     els.klineContainer = document.getElementById('kline-container');
-    els.subchartContainer = document.getElementById('subchart-container');
+    els.syncStack = document.getElementById('sync-stack');
+    els.modalScroll = document.getElementById('modal-scroll');
+    els.tdccContainer = document.getElementById('tdcc-container');
     els.maToggles = document.querySelectorAll('.ma-capsule');
-    els.subTabBtns = document.querySelectorAll('.sub-tab-btn');
     els.btnCmoney = document.getElementById('modal-btn-cmoney');
     els.btnGoogle = document.getElementById('modal-btn-google');
     els.btnModeMa = document.getElementById('mode-btn-ma');
@@ -507,14 +503,6 @@ window.StockModal = (() => {
         }
       });
     });
-    els.subTabBtns.forEach(btn => {
-      btn.addEventListener('click', () => {
-        els.subTabBtns.forEach(b => { b.classList.remove('border-emerald-500', 'text-emerald-600', 'dark:text-emerald-500'); b.classList.add('border-transparent', 'text-gray-600', 'dark:text-slate-400'); });
-        btn.classList.remove('border-transparent', 'text-gray-600', 'dark:text-slate-400');
-        btn.classList.add('border-emerald-500', 'text-emerald-600', 'dark:text-emerald-500');
-        renderSubTab(btn.dataset.subtab);
-      });
-    });
     els.btnCmoney.addEventListener('click', () => { if (currentStockId) window.open(`https://www.cmoney.tw/forum/stock/${currentStockId}`, '_blank'); });
     els.btnGoogle.addEventListener('click', () => { if (currentStockId) window.open(`https://www.google.com/search?q=${currentStockId}+%E5%81%9A%E4%BB%80%E9%BA%BC`, '_blank'); });
 
@@ -523,7 +511,6 @@ window.StockModal = (() => {
       applyLwcTheme();       // 更新 Lightweight Charts 圖表背景、網格、文字 + MA 色彩 (若 lwcChart 存在)
       applyMAColors();       // 無論圖表存在與否，都更新 MA 膠囊按鈕 active/inactive 顏色
       updateModeUI();         // 重新套用 MA/BB 模式的可見性狀態
-      applyChartJsTheme();   // 更新 Chart.js 顏色（若有 Chart.js）
     });
   }
 
@@ -542,6 +529,24 @@ window.StockModal = (() => {
       timeScale: { borderColor: t.border },
     });
     applyMAColors();
+    applySubPaneTheme();
+  }
+
+  /** Apply current theme to all synced sub panes */
+  function applySubPaneTheme() {
+    const t = isDarkMode() ? LWC_THEME.dark : LWC_THEME.light;
+    subPanes.forEach(p => {
+      p.chart.applyOptions({
+        layout: { background: { type: 'solid', color: t.bg }, textColor: t.text },
+        grid: { vertLines: { color: t.grid }, horzLines: { color: t.grid } },
+        crosshair: {
+          vertLine: { color: t.crosshairLine, labelBackgroundColor: t.crosshairLabelBg },
+          horzLine: { color: t.crosshairLine, labelBackgroundColor: t.crosshairLabelBg },
+        },
+        rightPriceScale: { borderColor: t.border },
+        timeScale: { borderColor: t.border },
+      });
+    });
   }
 
   /** Update MA capsule colors and LWC series line colors on theme change */
@@ -572,32 +577,6 @@ window.StockModal = (() => {
     if (lwcBBLower) lwcBBLower.applyOptions({ color: bbColor });
   }
 
-  /** Apply current theme to Chart.js (via update('none'), no destroy needed) */
-  function applyChartJsTheme() {
-    if (!chartJsInstance || !chartJsType) return;
-    const t = isDarkMode() ? CHARTJS_THEME.dark : CHARTJS_THEME.light;
-    const opts = chartJsInstance.options;
-    opts.plugins.legend.labels.color = t.legendColor;
-    opts.plugins.tooltip.backgroundColor = t.tooltipBg;
-    opts.plugins.tooltip.titleColor = t.tooltipTitle;
-    opts.plugins.tooltip.bodyColor = t.tooltipBody;
-    opts.plugins.tooltip.borderColor = t.tooltipBorder;
-    opts.scales.x.grid.color = t.gridColor;
-    opts.scales.x.ticks.color = t.tickColor;
-    if (opts.scales.y) {
-      opts.scales.y.grid.color = t.yGridColor;
-      opts.scales.y.ticks.color = t.yTickColor;
-      if (opts.scales.y.title) opts.scales.y.title.color = t.yTickColor;
-    }
-    if (chartJsType === 'margin') {
-      if (opts.scales.yFin) opts.scales.yFin.ticks.color = '#f59e0b';
-      if (opts.scales.yMar) opts.scales.yMar.ticks.color = '#3b82f6';
-      if (opts.scales.yFin && opts.scales.yFin.grid) opts.scales.yFin.grid.color = t.yGridColor;
-      if (opts.scales.yMar && opts.scales.yMar.grid) opts.scales.yMar.grid.color = t.yGridColor;
-    }
-    chartJsInstance.update('none');
-  }
-
   function bindTableRowClicks() {
     const main = document.querySelector('main');
     if (!main) return;
@@ -620,7 +599,9 @@ window.StockModal = (() => {
     els.btnGoogle.classList.add('hidden');
     closeWatchlistDropdown();
     cleanupCharts();
-    els.subchartContainer.innerHTML = '<div class="absolute inset-0 flex items-center justify-center text-gray-400 dark:text-slate-700 text-xs">載入中...</div>';
+    els.syncStack.innerHTML = '<div class="py-6 text-center text-gray-400 dark:text-slate-700 text-xs">載入中...</div>';
+    els.tdccContainer.innerHTML = '';
+    if (els.modalScroll) els.modalScroll.scrollTop = 0;
     try {
       const r = await fetch(`./api/stock/${stockId}.json`);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -630,10 +611,8 @@ window.StockModal = (() => {
       renderHeader(data);
       renderCandlestick(data.price || []);
       updateModeUI();  // 同步按鈕與圖表狀態（保留上次關閉時的模式選擇）
-      els.subTabBtns.forEach(b => { b.classList.remove('border-emerald-500', 'text-emerald-600', 'dark:text-emerald-500'); b.classList.add('border-transparent', 'text-gray-600', 'dark:text-slate-400'); });
-      const ft = els.subTabBtns[0];
-      if (ft) { ft.classList.remove('border-transparent', 'text-gray-600', 'dark:text-slate-400'); ft.classList.add('border-emerald-500', 'text-emerald-600', 'dark:text-emerald-500'); }
-      renderSubTab('institutional');
+      renderSyncStack(data);          // 法人/融資/融券 副圖，與 K 線共用時間軸
+      tdccCtl = renderTdccPyramid(data.tdcc || []);
 
       // ── update watchlist UI after data loaded ──
       await renderWatchlistDropdown();
@@ -641,7 +620,7 @@ window.StockModal = (() => {
     } catch (e) {
       console.error('[StockModal]', e);
       els.headerInfo.innerHTML = `<span class="text-lg font-bold text-rose-600 dark:text-rose-500">${esc(stockId)}</span><span class="text-rose-700 dark:text-rose-500 text-xs ml-2">載入失敗</span>`;
-      els.subchartContainer.innerHTML = '<div class="absolute inset-0 flex items-center justify-center text-rose-700 dark:text-rose-500 text-xs">載入失敗</div>';
+      els.syncStack.innerHTML = '<div class="py-6 text-center text-rose-700 dark:text-rose-500 text-xs">載入失敗</div>';
       els.btnCmoney.classList.remove('hidden');
       els.btnGoogle.classList.remove('hidden');
       await updateWatchlistButton();
@@ -659,7 +638,13 @@ window.StockModal = (() => {
   function cleanupCharts() {
     if (resizeObserver) { resizeObserver.disconnect(); resizeObserver = null; }
     if (lwcChart) { lwcChart.remove(); lwcChart = null; lwcCandleSeries = null; lwcVolumeSeries = null; lwcMASeries = {}; lwcBBUpper = null; lwcBBLower = null; }
-    if (chartJsInstance) { chartJsInstance.destroy(); chartJsInstance = null; chartJsType = null; }
+    subPanes.forEach(p => { try { p.chart.remove(); } catch (_) {} });
+    subPanes = [];
+    masterDates = [];
+    barByDate = new Map();
+    tdccCtl = null;
+    if (els.syncStack) els.syncStack.innerHTML = '';
+    if (els.tdccContainer) els.tdccContainer.innerHTML = '';
     // Reset hover legend to prevent cross-stock leakage
     if (els.hoverLegendLine1) els.hoverLegendLine1.innerHTML = '&nbsp;';
     if (els.hoverLegendLine2) els.hoverLegendLine2.innerHTML = '&nbsp;';
@@ -746,7 +731,7 @@ window.StockModal = (() => {
       layout: { background: { type: 'solid', color: t.bg }, textColor: t.text, fontSize: 10 },
       grid: { vertLines: { color: t.grid }, horzLines: { color: t.grid } },
       crosshair: { mode: LightweightCharts.CrosshairMode.Normal, vertLine: { color: t.crosshairLine, width: 1, labelBackgroundColor: t.crosshairLabelBg }, horzLine: { color: t.crosshairLine, width: 1, labelBackgroundColor: t.crosshairLabelBg } },
-      rightPriceScale: { borderColor: t.border, scaleMargins: { top: 0.05, bottom: 0.25 } },
+      rightPriceScale: { borderColor: t.border, minimumWidth: PRICE_SCALE_WIDTH, scaleMargins: { top: 0.05, bottom: 0.25 } },
       localization: {
         locale: 'zh-TW',
         timeFormatter: function(ts) {
@@ -826,107 +811,167 @@ window.StockModal = (() => {
     if (els.hoverLegend && lastPriceBar) {
       updateHoverLegend(lastPriceBar, currentMode);
     }
-    lwcChart.subscribeCrosshairMove(param => {
-      if (!param || !param.time || !filledPrice.length) {
-        updateHoverLegend(lastPriceBar, currentMode);
-        return;
-      }
-      const idx = filledPrice.findIndex(p => p.date === param.time);
-      if (idx >= 0) {
-        updateHoverLegend(filledPrice[idx], currentMode);
-      } else {
-        updateHoverLegend(lastPriceBar, currentMode);
-      }
-    });
+    // 共用日期軸：副圖以 masterDates 補 whitespace，使 logical index 與 K 線完全一致
+    masterDates = filledPrice.map(p => p.date);
+    barByDate = new Map(filledPrice.map(p => [p.date, p]));
+    lwcChart.subscribeCrosshairMove(param => onHoverDate(paramDate(param), lwcChart));
   }
 
-  function renderSubTab(tab) {
-    if (!currentStockId) return;
-    const drawTab = (data) => {
-      if (chartJsInstance) { chartJsInstance.destroy(); chartJsInstance = null; chartJsType = null; }
-      if (tab === 'institutional') renderInstitutional(data.institutional || []);
-      else if (tab === 'margin') renderMargin(data.margin || []);
-      else if (tab === 'tdcc') { chartJsType = null; renderTdccPyramid(data.tdcc || []); }
-    };
-    if (currentStockData) {
-      drawTab(currentStockData);
+  // ───────────────────────── 同步副圖（法人 / 融資 / 融券） ─────────────────────────
+
+  /** LWC 的 param.time 可能是 'YYYY-MM-DD' 或 BusinessDay 物件，統一轉為字串 */
+  function paramDate(param) {
+    if (!param || param.time == null) return null;
+    const t = param.time;
+    if (typeof t === 'string') return t;
+    if (typeof t === 'object' && t.year !== undefined) {
+      return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+    }
+    return null;
+  }
+
+  /** 任一圖表的十字游標移動 → 同步所有圖表的游標、副圖數值、K 線圖例、集保週別 */
+  function onHoverDate(date, sourceChart) {
+    if (syncGuard) return;
+    syncGuard = true;
+    try {
+      const bar = date ? barByDate.get(date) : null;
+      updateHoverLegend(bar || lastPriceBar, currentMode);
+      if (lwcChart && sourceChart !== lwcChart) {
+        if (bar) lwcChart.setCrosshairPosition(bar.close, date, lwcCandleSeries);
+        else lwcChart.clearCrosshairPosition();
+      }
+      subPanes.forEach(p => {
+        p.updateLabel(bar ? date : null);
+        if (p.chart === sourceChart) return;
+        if (bar) p.chart.setCrosshairPosition(p.valueAt(date) ?? 0, date, p.series);
+        else p.chart.clearCrosshairPosition();
+      });
+      if (bar && tdccCtl) tdccCtl.selectByDate(date);
+    } finally {
+      syncGuard = false;
+    }
+  }
+
+  function fmtCount(v) {
+    if (v == null || isNaN(v)) return '—';
+    return Math.abs(v) >= 10000 ? (v / 10000).toFixed(1) + '萬' : Math.round(v).toLocaleString();
+  }
+
+  /**
+   * 建立一個與 K 線共用時間軸的副圖。
+   * def: { title, color, kind: 'hist'|'area', rows, key, scale, height }
+   */
+  function createSubPane(def) {
+    const t = isDarkMode() ? LWC_THEME.dark : LWC_THEME.light;
+    const wrap = document.createElement('div');
+    wrap.style.cssText = `position:relative;height:${def.height}px;`;
+    const label = document.createElement('div');
+    label.style.cssText = 'position:absolute;left:8px;top:2px;z-index:5;font-size:11px;font-family:monospace;pointer-events:none;white-space:nowrap;';
+    const host = document.createElement('div');
+    host.style.cssText = 'position:absolute;left:0;top:0;right:0;bottom:0;';
+    wrap.appendChild(host);
+    wrap.appendChild(label);
+    els.syncStack.appendChild(wrap);
+
+    const chart = LightweightCharts.createChart(host, {
+      autoSize: true,
+      layout: { background: { type: 'solid', color: t.bg }, textColor: t.text, fontSize: 10 },
+      grid: { vertLines: { color: t.grid }, horzLines: { color: t.grid } },
+      crosshair: { mode: LightweightCharts.CrosshairMode.Normal, vertLine: { color: t.crosshairLine, width: 1, labelBackgroundColor: t.crosshairLabelBg }, horzLine: { color: t.crosshairLine, width: 1, labelBackgroundColor: t.crosshairLabelBg } },
+      rightPriceScale: { borderColor: t.border, minimumWidth: PRICE_SCALE_WIDTH, scaleMargins: { top: 0.22, bottom: 0.08 } },
+      timeScale: { borderColor: t.border, visible: false },
+      // 垂直滾輪留給外層捲動；水平拖曳 / 水平滾輪平移並與 K 線同步
+      handleScale: { mouseWheel: false, pinch: false, axisPressedMouseMove: { time: false, price: false } },
+      handleScroll: { vertTouchDrag: false },
+      localization: { priceFormatter: fmtCount },
+    });
+
+    const priceFormat = { type: 'custom', minMove: 1, formatter: fmtCount };
+    const series = def.kind === 'hist'
+      ? chart.addHistogramSeries({ priceFormat, priceLineVisible: false, lastValueVisible: false })
+      : chart.addAreaSeries({ priceFormat, lineColor: def.color, topColor: def.color + '55', bottomColor: def.color + '08', lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
+
+    const valueMap = new Map();
+    (def.rows || []).forEach(r => {
+      if (!barByDate.has(r.date)) return;
+      const raw = r[def.key];
+      if (raw == null) return;
+      valueMap.set(r.date, raw / def.scale);
+    });
+    series.setData(masterDates.map(d => {
+      if (!valueMap.has(d)) return { time: d };
+      const v = valueMap.get(d);
+      return def.kind === 'hist' ? { time: d, value: v, color: v >= 0 ? C.upBorder : C.downBorder } : { time: d, value: v };
+    }));
+
+    const lastDate = valueMap.size ? [...valueMap.keys()].pop() : null;
+    function updateLabel(date) {
+      const d = date || lastDate;
+      const v = d ? valueMap.get(d) : undefined;
+      let txt;
+      if (!valueMap.size) txt = '<span class="text-slate-500 dark:text-slate-400">無資料</span>';
+      else if (v == null) txt = '<span class="text-slate-500 dark:text-slate-400">—</span>';
+      else {
+        const cls = def.kind === 'hist' ? (v > 0 ? 'color:#ef4444;' : v < 0 ? 'color:#10b981;' : '') : '';
+        const sign = def.kind === 'hist' && v > 0 ? '+' : '';
+        txt = `<span class="text-gray-800 dark:text-slate-200" style="${cls}">${sign}${Math.round(v).toLocaleString()}</span>`;
+      }
+      label.innerHTML = `<span style="color:${def.color};font-weight:600;">${def.title}</span> <span class="text-slate-500 dark:text-slate-400">${esc(def.unit)}</span> ${txt}`;
+    }
+    updateLabel(null);
+
+    chart.subscribeCrosshairMove(param => onHoverDate(paramDate(param), chart));
+    return { chart, series, wrap, updateLabel, valueAt: d => valueMap.get(d) };
+  }
+
+  /** 所有圖表（K 線 + 副圖）互相同步可視範圍（水平捲動 / 縮放） */
+  function setupRangeSync() {
+    const charts = [lwcChart, ...subPanes.map(p => p.chart)];
+    charts.forEach(src => {
+      src.timeScale().subscribeVisibleLogicalRangeChange(range => {
+        if (rangeGuard || !range) return;
+        rangeGuard = true;
+        try {
+          charts.forEach(c => { if (c !== src) c.timeScale().setVisibleLogicalRange(range); });
+        } finally {
+          rangeGuard = false;
+        }
+      });
+    });
+    const cur = lwcChart.timeScale().getVisibleLogicalRange();
+    if (cur) {
+      rangeGuard = true;
+      try { subPanes.forEach(p => p.chart.timeScale().setVisibleLogicalRange(cur)); } finally { rangeGuard = false; }
+    }
+  }
+
+  function renderSyncStack(data) {
+    els.syncStack.innerHTML = '';
+    if (!lwcChart || !masterDates.length) {
+      els.syncStack.innerHTML = '<div class="py-6 text-center text-gray-400 dark:text-slate-600 text-xs">無價量資料，無法顯示籌碼副圖</div>';
       return;
     }
-    const targetId = currentStockId;
-    fetch(`./api/stock/${targetId}.json`)
-      .then(r => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json();
-      })
-      .then(data => {
-        if (currentStockId !== targetId) return;
-        currentStockData = data;
-        drawTab(data);
-      })
-      .catch(() => { els.subchartContainer.innerHTML = '<div class="absolute inset-0 flex items-center justify-center text-rose-600 dark:text-rose-500 text-xs">載入失敗</div>'; });
-  }
-
-  function renderInstitutional(data) {
-    if (!data || !data.length) { els.subchartContainer.innerHTML = '<div class="absolute inset-0 flex items-center justify-center text-gray-400 dark:text-slate-600 text-xs">無法人買賣超資料</div>'; return; }
-    const canvas = document.createElement('canvas');
-    els.subchartContainer.innerHTML = '';
-    els.subchartContainer.appendChild(canvas);
-    const t = isDarkMode() ? CHARTJS_THEME.dark : CHARTJS_THEME.light;
-    chartJsInstance = new Chart(canvas, {
-      type: 'bar',
-      data: { labels: data.map(d => d.date.slice(5)), datasets: [
-        { label: '外資', data: data.map(d => (d.foreign_buy_sell || 0) / 1000), backgroundColor: C.foreign, borderRadius: 1 },
-        { label: '投信', data: data.map(d => (d.trust_buy_sell || 0) / 1000), backgroundColor: C.trust, borderRadius: 1 },
-        { label: '自營商', data: data.map(d => (d.prop_buy_sell || 0) / 1000), backgroundColor: C.prop, borderRadius: 1 },
-      ]},
-      options: {
-        responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { position: 'top', labels: { color: t.legendColor, font: { size: 10 }, boxWidth: 12, padding: 8 } }, tooltip: { backgroundColor: t.tooltipBg, titleColor: t.tooltipTitle, bodyColor: t.tooltipBody, borderColor: t.tooltipBorder, borderWidth: 1, callbacks: { label: ctx => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(0)} 張` } } },
-        scales: { x: { ticks: { color: t.tickColor, font: { size: 9 }, maxRotation: 45 }, grid: { color: t.gridColor } }, y: { ticks: { color: t.yTickColor, font: { size: 9 } }, grid: { color: t.yGridColor } } },
-      },
-    });
-    chartJsType = 'institutional';
-  }
-
-  function renderMargin(data) {
-    if (!data || !data.length) { els.subchartContainer.innerHTML = '<div class="absolute inset-0 flex items-center justify-center text-gray-400 dark:text-slate-600 text-xs">無融資券資料</div>'; return; }
-    const canvas = document.createElement('canvas');
-    els.subchartContainer.innerHTML = '';
-    els.subchartContainer.appendChild(canvas);
-    const t = isDarkMode() ? CHARTJS_THEME.dark : CHARTJS_THEME.light;
-
-    const fmtMarginAxis = v => {
-      if (Math.abs(v) < 10000) return v.toLocaleString() + '張';
-      return (v / 10000).toFixed(0) + '萬';
-    };
-
-    chartJsInstance = new Chart(canvas, {
-      type: 'line',
-      data: { labels: data.map(d => d.date.slice(5)), datasets: [
-        { label: '融資餘額', data: data.map(d => (d.fin_balance || 0)), borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,0.05)', fill: true, tension: 0.2, pointRadius: 1.5, pointHitRadius: 8, yAxisID: 'yFin' },
-        { label: '融券餘額', data: data.map(d => (d.mar_balance || 0)), borderColor: '#3b82f6', backgroundColor: 'rgba(59,130,246,0.05)', fill: true, tension: 0.2, pointRadius: 1.5, pointHitRadius: 8, yAxisID: 'yMar' },
-      ]},
-      options: {
-        responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { position: 'top', labels: { color: t.legendColor, font: { size: 10 }, boxWidth: 12, padding: 8 } }, tooltip: { backgroundColor: t.tooltipBg, titleColor: t.tooltipTitle, bodyColor: t.tooltipBody, borderColor: t.tooltipBorder, borderWidth: 1, callbacks: { label: ctx => { const val = ctx.parsed.y; if (Math.abs(val) < 10000) return `${ctx.dataset.label}: ${val.toLocaleString()} 張`; return `${ctx.dataset.label}: ${(val / 10000).toFixed(2)} 萬張`; } } } },
-        scales: {
-          x: { ticks: { color: t.tickColor, font: { size: 9 }, maxRotation: 45 }, grid: { color: t.gridColor } },
-          yFin: { type: 'linear', position: 'left', stack: 'marginStack', stackWeight: 1, ticks: { color: '#f59e0b', font: { size: 9 }, callback: fmtMarginAxis }, grid: { color: t.yGridColor }, title: { display: true, text: '融資餘額', color: '#f59e0b', font: { size: 9 } } },
-          yMar: { type: 'linear', position: 'left', stack: 'marginStack', stackWeight: 1, offset: true, ticks: { color: '#3b82f6', font: { size: 9 }, callback: fmtMarginAxis }, grid: { color: t.yGridColor }, title: { display: true, text: '融券餘額', color: '#3b82f6', font: { size: 9 } } },
-        },
-      },
-    });
-    chartJsInstance.update('none');
-    chartJsType = 'margin';
+    const inst = data.institutional || [];
+    const margin = data.margin || [];
+    const defs = [
+      { title: '外資', unit: '買賣超(張)', color: C.foreign, kind: 'hist', rows: inst, key: 'foreign_buy_sell', scale: 1000, height: 84 },
+      { title: '投信', unit: '買賣超(張)', color: C.trust, kind: 'hist', rows: inst, key: 'trust_buy_sell', scale: 1000, height: 84 },
+      { title: '自營商', unit: '買賣超(張)', color: C.prop, kind: 'hist', rows: inst, key: 'prop_buy_sell', scale: 1000, height: 84 },
+      { title: '融資餘額', unit: '(張)', color: '#f59e0b', kind: 'area', rows: margin, key: 'fin_balance', scale: 1, height: 96 },
+      { title: '融券餘額', unit: '(張)', color: '#3b82f6', kind: 'area', rows: margin, key: 'mar_balance', scale: 1, height: 96 },
+    ];
+    defs.forEach(d => subPanes.push(createSubPane(d)));
+    setupRangeSync();
   }
 
   function renderTdccPyramid(data) {
-    if (!data || !data.length) { els.subchartContainer.innerHTML = '<div class="absolute inset-0 flex items-center justify-center text-gray-400 dark:text-slate-600 text-xs">無集保資料</div>'; return; }
+    if (!data || !data.length) { els.tdccContainer.innerHTML = '<div class="text-gray-400 dark:text-slate-600 text-xs text-center py-4">無集保資料</div>'; return null; }
 
     let selectedIndex = data.length - 1;
 
     const wrapper = document.createElement('div');
-    wrapper.style.cssText = 'display:flex;flex-direction:column;height:100%;overflow:hidden;';
+    wrapper.style.cssText = 'display:flex;flex-direction:column;';
 
     const nav = document.createElement('div');
     nav.className = 'flex items-center justify-center gap-3 py-1 flex-shrink-0';
@@ -948,14 +993,14 @@ window.StockModal = (() => {
     wrapper.appendChild(nav);
 
     const body = document.createElement('div');
-    body.style.cssText = 'flex:1;overflow-y:auto;min-height:0;';
+    body.style.cssText = '';
     const chartDiv = document.createElement('div');
     chartDiv.style.cssText = 'display:flex;flex-direction:column;gap:2px;padding:2px 76px;position:relative;';
     body.appendChild(chartDiv);
     wrapper.appendChild(body);
 
-    els.subchartContainer.innerHTML = '';
-    els.subchartContainer.appendChild(wrapper);
+    els.tdccContainer.innerHTML = '';
+    els.tdccContainer.appendChild(wrapper);
 
     function draw() {
       chartDiv.innerHTML = '';
@@ -1072,6 +1117,17 @@ window.StockModal = (() => {
     btnPrev.addEventListener('click', () => { if (selectedIndex > 1) { selectedIndex--; draw(); } });
     btnNext.addEventListener('click', () => { if (selectedIndex < data.length - 1) { selectedIndex++; draw(); } });
     draw();
+
+    // 供十字游標同步：選取「日期 ≤ hover 日」的最近一期（至少第 2 期，因第 1 期僅作比較基準）
+    function selectByDate(dateStr) {
+      const key = String(dateStr || '').replace(/-/g, '');
+      if (key.length !== 8) return;
+      let idx = -1;
+      for (let i = 0; i < data.length; i++) { if ((data[i].date || '') <= key) idx = i; else break; }
+      idx = Math.max(idx, Math.min(1, data.length - 1));
+      if (idx !== selectedIndex) { selectedIndex = idx; draw(); }
+    }
+    return { selectByDate };
   }
 
   return { init, openStockModal };

@@ -75,8 +75,8 @@ logger = logging.getLogger(__name__)
 # ==========================================
 
 PRICE_MAX_RECORDS = 490      # 價量保留筆數
-MARGIN_MAX_RECORDS = 30      # 融資券保留筆數
-CHIP_MAX_RECORDS = 30        # 法人籌碼保留筆數
+MARGIN_MAX_RECORDS = 120     # 融資券保留筆數（前端副圖與 K 線同步，需涵蓋約半年）
+CHIP_MAX_RECORDS = 120       # 法人籌碼保留筆數（前端副圖與 K 線同步，需涵蓋約半年）
 TDCC_MAX_RECORDS = 9         # 集保保留期數（供前端逐週比較 8 次）
 
 MA_WINDOWS = [5, 10, 20, 60, 120, 240]
