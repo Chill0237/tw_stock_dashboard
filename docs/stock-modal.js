@@ -31,6 +31,11 @@ window.StockModal = (() => {
   let syncGuard = false;    // 避免 crosshair 同步時互相觸發造成迴圈
   let rangeGuard = false;   // 避免可視範圍同步時互相觸發造成迴圈
   let barByDate = new Map();// date → 已 LOCF 補齊的 K 線資料
+  let activeChart = null;   // 目前持有指標互動的圖表實例
+  let lastSyncedDate = undefined; // 上一次 onHoverDate 同步的日期（undefined=未初始化, null=已清除）
+  let lastSyncedSource = null;    // 上一次 onHoverDate 同步的來源圖表
+  let lastLogicalRange = null;    // 上一次 setupRangeSync 同步的 { from, to }
+  let lwcCrosshairState = { hasCrosshair: false }; // 追蹤 lwcChart 是否設有程式同步的十字游標
   let resizeObserver = null;
   let els = {};
   let currentMode = 'ma';
@@ -443,6 +448,20 @@ window.StockModal = (() => {
     if (els.btnModeMa) els.btnModeMa.addEventListener('click', () => { currentMode = 'ma'; updateModeUI(); });
     if (els.btnModeBb) els.btnModeBb.addEventListener('click', () => { currentMode = 'bb'; updateModeUI(); });
 
+    if (els.klineContainer) {
+      els.klineContainer.addEventListener('pointerenter', () => { if (lwcChart) activeChart = lwcChart; });
+      els.klineContainer.addEventListener('pointermove', () => { if (!activeChart && lwcChart) activeChart = lwcChart; });
+      els.klineContainer.addEventListener('pointerdown', () => { if (lwcChart) activeChart = lwcChart; });
+      els.klineContainer.addEventListener('touchstart', () => { if (lwcChart) activeChart = lwcChart; }, { passive: true });
+      els.klineContainer.addEventListener('wheel', () => { if (lwcChart) activeChart = lwcChart; }, { passive: true });
+      els.klineContainer.addEventListener('mouseleave', e => {
+        if (e.buttons === 0 && activeChart === lwcChart) {
+          activeChart = null;
+          onHoverDate(null, null);
+        }
+      });
+    }
+
     // ── Watchlist events ──
     if (els.btnWatchlist) {
       els.btnWatchlist.addEventListener('click', e => {
@@ -643,6 +662,11 @@ window.StockModal = (() => {
     masterDates = [];
     barByDate = new Map();
     tdccCtl = null;
+    activeChart = null;
+    lastSyncedDate = undefined;
+    lastSyncedSource = null;
+    lastLogicalRange = null;
+    lwcCrosshairState.hasCrosshair = false;
     if (els.syncStack) els.syncStack.innerHTML = '';
     if (els.tdccContainer) els.tdccContainer.innerHTML = '';
     // Reset hover legend to prevent cross-stock leakage
@@ -727,7 +751,11 @@ window.StockModal = (() => {
     unlockControls();
     els.klineContainer.innerHTML = '';
     const t = isDarkMode() ? LWC_THEME.dark : LWC_THEME.light;
+    const initW = els.klineContainer.clientWidth;
+    const initH = els.klineContainer.clientHeight;
     lwcChart = LightweightCharts.createChart(els.klineContainer, {
+      ...(initW > 0 ? { width: initW } : {}),
+      ...(initH > 0 ? { height: initH } : {}),
       layout: { background: { type: 'solid', color: t.bg }, textColor: t.text, fontSize: 10 },
       grid: { vertLines: { color: t.grid }, horzLines: { color: t.grid } },
       crosshair: { mode: LightweightCharts.CrosshairMode.Normal, vertLine: { color: t.crosshairLine, width: 1, labelBackgroundColor: t.crosshairLabelBg }, horzLine: { color: t.crosshairLine, width: 1, labelBackgroundColor: t.crosshairLabelBg } },
@@ -762,7 +790,27 @@ window.StockModal = (() => {
       },
       handleScroll: { vertTouchDrag: false },
     });
-    resizeObserver = new ResizeObserver(entries => { for (const e of entries) { const { width, height } = e.contentRect; if (lwcChart && width > 0 && height > 0) lwcChart.applyOptions({ width, height }); } });
+    const applyDefaultVisibleRange = () => {
+      const len = filledPrice.length;
+      if (!lwcChart || !len) return;
+      lwcChart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, len - 60) - 0.5,
+        to: len - 0.5,
+      });
+    };
+    let needsInitialRange = initW <= 0;
+    resizeObserver = new ResizeObserver(entries => {
+      for (const e of entries) {
+        const { width, height } = e.contentRect;
+        if (lwcChart && width > 0 && height > 0) {
+          lwcChart.applyOptions({ width, height });
+          if (needsInitialRange) {
+            needsInitialRange = false;
+            applyDefaultVisibleRange();
+          }
+        }
+      }
+    });
     resizeObserver.observe(els.klineContainer);
     lwcCandleSeries = lwcChart.addCandlestickSeries({ upColor: C.upBorder, downColor: C.downBorder, borderUpColor: C.upBorder, borderDownColor: C.downBorder, wickUpColor: C.upBorder, wickDownColor: C.downBorder });
     lwcCandleSeries.setData(filledPrice.map(p => ({ time: p.date, open: p.open, high: p.high, low: p.low, close: p.close })));
@@ -785,12 +833,6 @@ window.StockModal = (() => {
       s.setData(d);
       lwcMASeries[key] = s;
     });
-    const len = filledPrice.length;
-    if (len > 0) {
-      const from = filledPrice[Math.max(0, len - 60)].date;
-      const to = filledPrice[len - 1].date;
-      lwcChart.timeScale().setVisibleRange({ from, to });
-    }
     // BBands lines
     lwcBBUpper = lwcChart.addLineSeries({
     color: isDarkMode() ? BB_COLOR : BB_COLOR_LIGHT, lineWidth: 1, lineStyle: LightweightCharts.LineStyle.LargeDashed,
@@ -806,6 +848,7 @@ window.StockModal = (() => {
     });
     const bbLowerData = []; filledPrice.forEach(p => { if (p.bband_lower != null) bbLowerData.push({ time: p.date, value: p.bband_lower }); });
     lwcBBLower.setData(bbLowerData);
+    applyDefaultVisibleRange();
     // Hover legend: subscribe crosshair move
     lastPriceBar = filledPrice[filledPrice.length - 1];
     if (els.hoverLegend && lastPriceBar) {
@@ -814,7 +857,11 @@ window.StockModal = (() => {
     // 共用日期軸：副圖以 masterDates 補 whitespace，使 logical index 與 K 線完全一致
     masterDates = filledPrice.map(p => p.date);
     barByDate = new Map(filledPrice.map(p => [p.date, p]));
-    lwcChart.subscribeCrosshairMove(param => onHoverDate(paramDate(param), lwcChart));
+    lwcChart.subscribeCrosshairMove(param => {
+      if (activeChart && activeChart !== lwcChart) return;
+      if (!activeChart && (!param || !param.point)) return;
+      onHoverDate(paramDate(param), lwcChart);
+    });
   }
 
   // ───────────────────────── 同步副圖（法人 / 融資 / 融券） ─────────────────────────
@@ -830,24 +877,57 @@ window.StockModal = (() => {
     return null;
   }
 
+  function safeClearCrosshair(chart, state) {
+    if (!chart || !state || !state.hasCrosshair) return;
+    try { chart.clearCrosshairPosition(); } catch (_) {}
+    state.hasCrosshair = false;
+  }
+
+  function safeSetCrosshair(chart, series, price, date, state) {
+    if (!chart || !series || price == null || !Number.isFinite(price)) {
+      safeClearCrosshair(chart, state);
+      return;
+    }
+    // 價量軸為空（例如無資料或可視區間全為 whitespace）或日期不在可視區間時，不可呼叫 setCrosshairPosition，否則 LWC 4.2.1 會丟出 "Value is null"
+    if (series.priceToCoordinate(price) === null || chart.timeScale().timeToCoordinate(date) === null) {
+      safeClearCrosshair(chart, state);
+      return;
+    }
+    try {
+      chart.setCrosshairPosition(price, date, series);
+      state.hasCrosshair = true;
+    } catch (_) {
+      safeClearCrosshair(chart, state);
+    }
+  }
+
   /** 任一圖表的十字游標移動 → 同步所有圖表的游標、副圖數值、K 線圖例、集保週別 */
   function onHoverDate(date, sourceChart) {
     if (syncGuard) return;
+    const normalizedDate = (date && barByDate.has(date)) ? date : null;
+    if (normalizedDate === lastSyncedDate && sourceChart === lastSyncedSource) return;
     syncGuard = true;
     try {
-      const bar = date ? barByDate.get(date) : null;
+      lastSyncedDate = normalizedDate;
+      lastSyncedSource = sourceChart;
+      const bar = normalizedDate ? barByDate.get(normalizedDate) : null;
       updateHoverLegend(bar || lastPriceBar, currentMode);
       if (lwcChart && sourceChart !== lwcChart) {
-        if (bar) lwcChart.setCrosshairPosition(bar.close, date, lwcCandleSeries);
-        else lwcChart.clearCrosshairPosition();
+        if (bar) safeSetCrosshair(lwcChart, lwcCandleSeries, bar.close, normalizedDate, lwcCrosshairState);
+        else safeClearCrosshair(lwcChart, lwcCrosshairState);
       }
       subPanes.forEach(p => {
-        p.updateLabel(bar ? date : null);
+        p.updateLabel(normalizedDate);
         if (p.chart === sourceChart) return;
-        if (bar) p.chart.setCrosshairPosition(p.valueAt(date) ?? 0, date, p.series);
-        else p.chart.clearCrosshairPosition();
+        if (bar && p.hasData) {
+          const val = p.valueAt(normalizedDate);
+          const targetVal = val !== undefined ? val : p.fallbackValue;
+          safeSetCrosshair(p.chart, p.series, targetVal, normalizedDate, p);
+        } else {
+          safeClearCrosshair(p.chart, p);
+        }
       });
-      if (bar && tdccCtl) tdccCtl.selectByDate(date);
+      if (bar && tdccCtl) tdccCtl.selectByDate(normalizedDate);
     } finally {
       syncGuard = false;
     }
@@ -863,6 +943,22 @@ window.StockModal = (() => {
    * def: { title, color, kind: 'hist'|'area', rows, key, scale, height }
    */
   function createSubPane(def) {
+    const valueMap = new Map();
+    (def.rows || []).forEach(r => {
+      if (!barByDate.has(r.date)) return;
+      const raw = r[def.key];
+      if (raw == null) return;
+      valueMap.set(r.date, raw / def.scale);
+    });
+    if (!valueMap.size) {
+      const emptyRow = document.createElement('div');
+      emptyRow.className = 'flex items-center px-2 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800';
+      emptyRow.style.cssText = 'height:28px;font-size:11px;font-family:monospace;white-space:nowrap;';
+      emptyRow.innerHTML = `<span style="color:${def.color};font-weight:600;">${esc(def.title)}</span>&nbsp;<span class="text-slate-500 dark:text-slate-400">${esc(def.unit)}</span>&nbsp;<span class="text-slate-500 dark:text-slate-400">無資料</span>`;
+      els.syncStack.appendChild(emptyRow);
+      return null;
+    }
+
     const t = isDarkMode() ? LWC_THEME.dark : LWC_THEME.light;
     const wrap = document.createElement('div');
     wrap.style.cssText = `position:relative;height:${def.height}px;`;
@@ -892,13 +988,6 @@ window.StockModal = (() => {
       ? chart.addHistogramSeries({ priceFormat, priceLineVisible: false, lastValueVisible: false })
       : chart.addAreaSeries({ priceFormat, lineColor: def.color, topColor: def.color + '55', bottomColor: def.color + '08', lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
 
-    const valueMap = new Map();
-    (def.rows || []).forEach(r => {
-      if (!barByDate.has(r.date)) return;
-      const raw = r[def.key];
-      if (raw == null) return;
-      valueMap.set(r.date, raw / def.scale);
-    });
     series.setData(masterDates.map(d => {
       if (!valueMap.has(d)) return { time: d };
       const v = valueMap.get(d);
@@ -921,19 +1010,53 @@ window.StockModal = (() => {
     }
     updateLabel(null);
 
-    chart.subscribeCrosshairMove(param => onHoverDate(paramDate(param), chart));
-    return { chart, series, wrap, updateLabel, valueAt: d => valueMap.get(d) };
+    host.addEventListener('pointerenter', () => { activeChart = chart; });
+    host.addEventListener('pointermove', () => { if (!activeChart) activeChart = chart; });
+    host.addEventListener('pointerdown', () => { activeChart = chart; });
+    host.addEventListener('touchstart', () => { activeChart = chart; }, { passive: true });
+    host.addEventListener('wheel', () => { activeChart = chart; }, { passive: true });
+    host.addEventListener('mouseleave', e => {
+      if (e.buttons === 0 && activeChart === chart) {
+        activeChart = null;
+        onHoverDate(null, null);
+      }
+    });
+
+    chart.subscribeCrosshairMove(param => {
+      if (activeChart && activeChart !== chart) return;
+      if (!activeChart && (!param || !param.point)) return;
+      onHoverDate(paramDate(param), chart);
+    });
+    return {
+      chart,
+      series,
+      wrap,
+      updateLabel,
+      valueAt: d => valueMap.get(d),
+      hasData: valueMap.size > 0,
+      fallbackValue: def.kind === 'hist' ? 0 : (lastDate != null ? valueMap.get(lastDate) : null),
+      hasCrosshair: false,
+    };
   }
 
   /** 所有圖表（K 線 + 副圖）互相同步可視範圍（水平捲動 / 縮放） */
   function setupRangeSync() {
+    if (!subPanes.length) return;
     const charts = [lwcChart, ...subPanes.map(p => p.chart)];
     charts.forEach(src => {
       src.timeScale().subscribeVisibleLogicalRangeChange(range => {
         if (rangeGuard || !range) return;
+        if (activeChart ? src !== activeChart : src !== lwcChart) return;
+        if (lastLogicalRange && Math.abs(range.from - lastLogicalRange.from) < 1e-4 && Math.abs(range.to - lastLogicalRange.to) < 1e-4) return;
+        lastLogicalRange = { from: range.from, to: range.to };
         rangeGuard = true;
         try {
           charts.forEach(c => { if (c !== src) c.timeScale().setVisibleLogicalRange(range); });
+          subPanes.forEach(p => {
+            if (p.chart !== src && p.hasCrosshair && (!p.hasData || p.series.priceToCoordinate(p.fallbackValue ?? 0) === null)) {
+              safeClearCrosshair(p.chart, p);
+            }
+          });
         } finally {
           rangeGuard = false;
         }
@@ -941,6 +1064,7 @@ window.StockModal = (() => {
     });
     const cur = lwcChart.timeScale().getVisibleLogicalRange();
     if (cur) {
+      lastLogicalRange = { from: cur.from, to: cur.to };
       rangeGuard = true;
       try { subPanes.forEach(p => p.chart.timeScale().setVisibleLogicalRange(cur)); } finally { rangeGuard = false; }
     }
@@ -961,7 +1085,10 @@ window.StockModal = (() => {
       { title: '融資餘額', unit: '(張)', color: '#f59e0b', kind: 'area', rows: margin, key: 'fin_balance', scale: 1, height: 96 },
       { title: '融券餘額', unit: '(張)', color: '#3b82f6', kind: 'area', rows: margin, key: 'mar_balance', scale: 1, height: 96 },
     ];
-    defs.forEach(d => subPanes.push(createSubPane(d)));
+    defs.forEach(d => {
+      const pane = createSubPane(d);
+      if (pane) subPanes.push(pane);
+    });
     setupRangeSync();
   }
 
